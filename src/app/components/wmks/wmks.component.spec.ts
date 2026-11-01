@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { screen } from '@testing-library/angular';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import {
   VsphereService as ApiVsphereService,
   VsphereVirtualMachine,
@@ -139,6 +139,29 @@ describe('WmksComponent', () => {
     client.changeState(WMKS_CONST.ConnectionState.DISCONNECTED);
     await vi.advanceTimersByTimeAsync(0);
     expect(api.getVsphereVirtualMachine).toHaveBeenCalledTimes(4);
+  });
+
+  /**
+   * Verifies: while a Vm request is still outstanding the retry timer does not start another, so a slow API yields one console client, not one per retry.
+   * Interacts with: the component's 5 second retry timer; real VsphereService.connect; getVsphereVirtualMachine stub returning a pending Subject; the fake WMKS SDK.
+   * Data: the first attempt answers at once without a ticket; the next stays outstanding for two more ticks, then answers with ticket 'ticket-1'.
+   * Why: fake timers run the 5 second retries.
+   */
+  it('does not start another connect while one is in flight', async () => {
+    vi.useFakeTimers();
+    const { api } = await renderWmks({ readOnly: false });
+    const pending: Subject<VsphereVirtualMachine>[] = [];
+    api.getVsphereVirtualMachine.mockImplementation(() => {
+      const reply = new Subject<VsphereVirtualMachine>();
+      pending.push(reply);
+      return reply;
+    });
+
+    await vi.advanceTimersByTimeAsync(15000);
+    pending.forEach((reply) => reply.next(vsphereVm({ ticket: 'ticket-1' })));
+
+    expect(pending).toHaveLength(1);
+    expect(wmksLib.createWMKS).toHaveBeenCalledOnce();
   });
 
   /**

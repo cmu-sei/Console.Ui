@@ -5,7 +5,7 @@
 
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { BehaviorSubject, interval, Observable } from 'rxjs';
+import { BehaviorSubject, interval, Observable, Subscription } from 'rxjs';
 import { filter, map, startWith, take, takeWhile, tap } from 'rxjs/operators';
 import {
   BASE_PATH,
@@ -78,6 +78,8 @@ export class VsphereService {
   );
 
   private apiUrl: string;
+  // The connect() Vm request still waiting on the API, if any.
+  private connectSubscription: Subscription | null = null;
   private readOnlyObserver: MutationObserver | null = null;
   private readOnlyCanvas: HTMLElement | null = null;
   private pointerEvents;
@@ -185,9 +187,15 @@ export class VsphereService {
   }
 
   public async connect(id: string, readOnly: boolean) {
+    if (this.connectSubscription && !this.connectSubscription.closed) {
+      // The console page retries every 5 seconds; a slow API must not get a
+      // second request, which would create a second WMKS client.
+      console.log('A connection attempt is already in progress');
+      return;
+    }
     console.log('Attempting to connect to vm');
 
-    this.getVm(id)
+    this.connectSubscription = this.getVm(id)
       .pipe(take(1))
       .subscribe(
         (model) => {
@@ -487,6 +495,10 @@ export class VsphereService {
   }
 
   public disconnect() {
+    // A reply for the console being torn down must not create a client.
+    this.connectSubscription?.unsubscribe();
+    this.connectSubscription = null;
+
     if (this.wmks != null) {
       this.wmks.unregister();
       this.wmks.disconnect();

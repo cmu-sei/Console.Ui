@@ -17,7 +17,7 @@ import {
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
 import { ActivatedRoute, Params } from '@angular/router';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 import { ComnSettingsService } from '@cmusei/crucible-common';
 import {
   AppSystemPermission,
@@ -451,6 +451,46 @@ describe('VsphereService', () => {
       await service.connect('vm-1', true);
 
       expect(canvas.style.pointerEvents).toBe('none');
+    });
+
+    /**
+     * Verifies: a second connect() while the first is still waiting on the Vm sends no second request.
+     * Interacts with: getVsphereVirtualMachine stub returning a pending Subject; the fake WMKS SDK.
+     * Data: two connect('vm-1') calls, then the reply with ticket 'ticket-1'.
+     */
+    it('sends one Vm request while a connect is in flight', async () => {
+      const wmks = installFakeWmks();
+      const { service, api } = setup();
+      const reply = new Subject<VsphereVirtualMachine>();
+      api.getVsphereVirtualMachine.mockReturnValue(reply);
+
+      service.connect('vm-1', false);
+      service.connect('vm-1', false);
+      reply.next(vsphereVm({ ticket: 'ticket-1' }));
+
+      expect(api.getVsphereVirtualMachine).toHaveBeenCalledOnce();
+      expect(wmks.createWMKS).toHaveBeenCalledOnce();
+    });
+
+    /**
+     * Verifies: disconnect() drops a connect still waiting on the Vm, so a late reply for a console that was left creates no client and the next connect() goes out.
+     * Interacts with: getVsphereVirtualMachine stub returning pending Subjects; disconnect(); the fake WMKS SDK.
+     * Data: connect('vm-1') pending; disconnect(); connect('vm-2'); the 'vm-1' reply arrives with a ticket.
+     */
+    it('drops a pending connect on disconnect', async () => {
+      const wmks = installFakeWmks();
+      const { service, api } = setup();
+      const first = new Subject<VsphereVirtualMachine>();
+      api.getVsphereVirtualMachine.mockReturnValueOnce(first);
+      api.getVsphereVirtualMachine.mockReturnValueOnce(new Subject());
+
+      service.connect('vm-1', false);
+      service.disconnect();
+      service.connect('vm-2', false);
+      first.next(vsphereVm({ ticket: 'ticket-1' }));
+
+      expect(api.getVsphereVirtualMachine).toHaveBeenLastCalledWith('vm-2');
+      expect(wmks.createWMKS).not.toHaveBeenCalled();
     });
 
     /**
