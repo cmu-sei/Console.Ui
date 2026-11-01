@@ -101,6 +101,52 @@ describe('NotificationService', () => {
     });
 
     /**
+     * Verifies: connecting for another Vm on the existing connection leaves the first Vm's group and joins the new one, so its progress is what the bar shows.
+     * Interacts with: the memoized connection; FakeHubConnection.invoke.
+     * Data: 'vm-1', then 'vm-2' (the options bar re-created for a new Vm, as in follow mode).
+     */
+    it('moves to the new Vm group when connecting for another Vm', async () => {
+      const { service, hub } = setup();
+      await service.connectToProgressHub('vm-1');
+      await flush();
+      const [connection] = hub.connections;
+      connection.invoke.mockClear();
+
+      await service.connectToProgressHub('vm-2');
+      await flush();
+
+      expect(hub.connections).toHaveLength(1);
+      expect(connection.invoke.mock.calls).toEqual([
+        ['Leave', 'vm-1'],
+        ['Join', 'vm-2'],
+      ]);
+    });
+
+    /**
+     * Verifies: a second call for another Vm before the connection has started joins only the new Vm once it starts.
+     * Interacts with: FakeHubConnection.start held pending (onBuild); FakeHubConnection.invoke.
+     * Data: 'vm-1', then 'vm-2' while start() is pending.
+     */
+    it('joins only the latest Vm when the Vm changes while starting', async () => {
+      let started: () => void = () => undefined;
+      const { service, hub } = setup({
+        onBuild: (c) =>
+          c.start.mockImplementationOnce(
+            () => new Promise<void>((resolve) => (started = resolve)),
+          ),
+      });
+      const connecting = service.connectToProgressHub('vm-1');
+      service.connectToProgressHub('vm-2');
+
+      hub.connections[0].state = signalR.HubConnectionState.Connected;
+      started();
+      await connecting;
+      await flush();
+
+      expect(hub.connections[0].invoke.mock.calls).toEqual([['Join', 'vm-2']]);
+    });
+
+    /**
      * Verifies: no group is joined when there is no Vm id.
      * Interacts with: FakeHubConnection.invoke.
      * Data: connectToProgressHub(undefined), as OptionsBarComponent does before its vmId input is bound.
@@ -201,6 +247,26 @@ describe('NotificationService', () => {
         expect(rejections).toEqual([expected]);
       },
     );
+  });
+
+  describe('automatic reconnect', () => {
+    /**
+     * Verifies: after SignalR reconnects on its own (a new server connection, with no groups), the Vm group is joined again so progress keeps arriving.
+     * Interacts with: FakeHubConnection.reconnect (fires the onreconnected callbacks); FakeHubConnection.invoke.
+     * Data: connected for 'vm-1'; one automatic reconnect.
+     */
+    it('rejoins the Vm group after an automatic reconnect', async () => {
+      const { service, hub } = setup();
+      await service.connectToProgressHub('vm-1');
+      await flush();
+      const [connection] = hub.connections;
+      connection.invoke.mockClear();
+
+      connection.reconnect();
+      await flush();
+
+      expect(connection.invoke.mock.calls).toEqual([['Join', 'vm-1']]);
+    });
   });
 
   describe('reconnect on auth renewal', () => {
