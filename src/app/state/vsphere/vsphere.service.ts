@@ -76,7 +76,8 @@ export class VsphereService {
   );
 
   private apiUrl: string;
-  private readOnlyObserver: MutationObserver;
+  private readOnlyObserver: MutationObserver | null = null;
+  private readOnlyCanvas: HTMLElement | null = null;
   private pointerEvents;
   private tabIndex;
 
@@ -85,13 +86,12 @@ export class VsphereService {
 
     this.apiUrl = basePath;
 
-    this.userPermissionsService.readOnly$
-      .pipe(
-        tap((readOnly) => {
-          this.setReadOnly(readOnly);
-        }),
-      )
-      .subscribe();
+    // Applied in subscribe() rather than tap(): an error thrown from a next
+    // callback is reported without ending the subscription, so one failure
+    // can't stop later read-only changes from reaching the canvas.
+    this.userPermissionsService.readOnly$.subscribe((readOnly) => {
+      this.setReadOnly(readOnly);
+    });
   }
 
   add(vm: VsphereVirtualMachine) {
@@ -245,34 +245,56 @@ export class VsphereService {
   public setReadOnly(value: boolean) {
     const elem = document.getElementById('mainCanvas');
 
-    if (elem && value) {
-      this.pointerEvents = elem.style.pointerEvents;
-      this.tabIndex = elem.tabIndex;
+    if (!value) {
+      this.releaseReadOnlyCanvas();
+      return;
+    }
 
-      elem.style.pointerEvents = 'none';
-      elem.tabIndex = -1;
+    // No console yet: connect() applies read-only once the canvas exists.
+    // Already read-only: re-saving would record the blocked values as the
+    // ones to restore.
+    if (!elem || elem === this.readOnlyCanvas) {
+      return;
+    }
 
-      this.readOnlyObserver = new MutationObserver((mutations) => {
-        mutations.forEach((m) => {
-          if (
-            m.attributeName === 'style' &&
-            elem.style.pointerEvents !== 'none'
-          ) {
-            elem.style.pointerEvents = 'none';
-          } else if (m.attributeName === 'tabindex' && elem.tabIndex !== -1) {
-            elem.tabIndex = -1;
-          }
-        });
+    // WMKS renders a new canvas on every connect; let go of the old one.
+    this.releaseReadOnlyCanvas();
+
+    this.pointerEvents = elem.style.pointerEvents;
+    this.tabIndex = elem.tabIndex;
+
+    elem.style.pointerEvents = 'none';
+    elem.tabIndex = -1;
+
+    this.readOnlyCanvas = elem;
+    this.readOnlyObserver = new MutationObserver((mutations) => {
+      mutations.forEach((m) => {
+        if (
+          m.attributeName === 'style' &&
+          elem.style.pointerEvents !== 'none'
+        ) {
+          elem.style.pointerEvents = 'none';
+        } else if (m.attributeName === 'tabindex' && elem.tabIndex !== -1) {
+          elem.tabIndex = -1;
+        }
       });
+    });
 
-      this.readOnlyObserver.observe(elem, {
-        attributes: true,
-        attributeFilter: ['style', 'tabindex'],
-      });
-    } else if (this.readOnlyObserver) {
-      this.readOnlyObserver.disconnect();
-      elem.style.pointerEvents = this.pointerEvents;
-      elem.tabIndex = this.tabIndex;
+    this.readOnlyObserver.observe(elem, {
+      attributes: true,
+      attributeFilter: ['style', 'tabindex'],
+    });
+  }
+
+  private releaseReadOnlyCanvas() {
+    this.readOnlyObserver?.disconnect();
+    this.readOnlyObserver = null;
+
+    const canvas = this.readOnlyCanvas;
+    this.readOnlyCanvas = null;
+    if (canvas?.isConnected) {
+      canvas.style.pointerEvents = this.pointerEvents;
+      canvas.tabIndex = this.tabIndex;
     }
   }
 

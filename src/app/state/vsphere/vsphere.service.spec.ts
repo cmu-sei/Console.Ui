@@ -295,11 +295,11 @@ describe('VsphereService', () => {
     });
 
     /**
-     * Verifies: an unrelated query-param change re-emits read-only, and lifting read-only afterwards leaves the canvas blocked.
+     * Verifies: an unrelated query-param change re-emits read-only, and lifting read-only afterwards still restores the canvas.
      * Interacts with: real UserPermissionsService.readOnly$ (combineLatest over queryParamMap, no distinctUntilChanged); setReadOnly; #mainCanvas.
      * Data: view ControlViewVms; ?readOnly=true, then ?readOnly=true&theme=dark-theme (the theme toggle), then ?theme=dark-theme.
      */
-    it('leaves the canvas blocked after a theme change re-applies read-only and it is then lifted', async () => {
+    it('restores the canvas after a theme change re-applies read-only and it is then lifted', async () => {
       const { service, setQueryParams } = setup();
       const canvas = addMainCanvas();
       const setReadOnly = vi.spyOn(service, 'setReadOnly');
@@ -309,27 +309,36 @@ describe('VsphereService', () => {
       expect(setReadOnly.mock.calls).toEqual([[true], [true]]);
 
       setQueryParams({ theme: 'dark-theme' });
-      expect(canvas.style.pointerEvents).toBe('none');
-      expect(canvas.tabIndex).toBe(-1);
+      expect(canvas.style.pointerEvents).toBe('auto');
+      expect(canvas.tabIndex).toBe(1);
 
-      canvas.style.pointerEvents = 'auto';
+      canvas.style.pointerEvents = 'visible';
       await flush();
-      expect(canvas.style.pointerEvents).toBe('none');
+      expect(canvas.style.pointerEvents).toBe('visible');
     });
 
     /**
-     * Verifies: lifting read-only after the canvas has been destroyed throws.
-     * Interacts with: setReadOnly(true) on a canvas, the canvas removed (as WMKS destroy() does), then setReadOnly(false).
-     * Data: canvas present for read-only, absent when it is lifted.
+     * Verifies: lifting read-only after the console's canvas is gone (WMKS destroy() on disconnect) is not an error, and read-only still applies to the next console's canvas.
+     * Interacts with: real UserPermissionsService.readOnly$ (subscribed in the constructor) over the route stub; setReadOnly; #mainCanvas removed and re-added; rxjs unhandled-error hook.
+     * Data: view ControlViewVms; ?readOnly=true on canvas 1, canvas 1 removed, read-only lifted, canvas 2 added, ?readOnly=true again.
      */
-    it('throws when read-only is lifted after the canvas is gone', () => {
-      const { service } = setup();
-      const canvas = addMainCanvas();
-      service.setReadOnly(true);
-      canvas.remove();
+    it('keeps applying read-only after it is lifted while the canvas is gone', async () => {
+      const errors = captureUnhandledRxErrors();
+      const { setQueryParams } = setup();
+      const first = addMainCanvas();
+      setQueryParams({ readOnly: 'true' });
+      first.remove();
 
-      expect(() => service.setReadOnly(false)).toThrow(TypeError);
+      setQueryParams({});
+      const second = addMainCanvas();
+      setQueryParams({ readOnly: 'true' });
+      await flush();
+
+      expect(errors).toEqual([]);
+      expect(second.style.pointerEvents).toBe('none');
+      expect(second.tabIndex).toBe(-1);
     });
+
   });
 
   describe('connect()', () => {
