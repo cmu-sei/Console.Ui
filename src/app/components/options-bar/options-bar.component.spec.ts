@@ -1126,6 +1126,46 @@ describe('OptionsBarComponent', () => {
     );
 
     /**
+     * Verifies: cancelling Enter VM Credentials keeps the credentials verified earlier, so Send File and Download File still go out with them.
+     * Interacts with: Files > Enter VM Credentials twice (DialogService.getFileUploadInfo: credentials, then cancelled); VsphereService.uploadConfig; the Send File To VM item.
+     * Data: CREDENTIALS verified, then the dialog closed without a result.
+     */
+    it('keeps the verified credentials when Enter VM Credentials is cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      await enterCredentials(ctx);
+
+      await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+
+      expect(ctx.vsphere.uploadConfig).toEqual(CREDENTIALS);
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(false);
+    });
+
+    /**
+     * Verifies: cancelling the re-prompt after rejected credentials goes back to the credentials verified earlier, rather than leaving the rejected ones in place.
+     * Interacts with: Files > Enter VM Credentials; VsphereService.verifyCredentials (succeeds, then rejects); DialogService.getFileUploadInfo (re-prompt cancelled); VsphereService.uploadConfig.
+     * Data: CREDENTIALS verified; then user 'wrong' rejected with 'Invalid credentials'.
+     */
+    it('goes back to the verified credentials when a re-prompt is cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      await enterCredentials(ctx);
+      ctx.vsphere.verifyCredentials = vi.fn(() =>
+        throwError(
+          () => new HttpErrorResponse({ status: 400, error: { title: 'Invalid credentials' } }),
+        ),
+      );
+
+      await enterCredentials(ctx, { ...CREDENTIALS, username: 'wrong' });
+
+      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
+        'Bad Credentials.  Please try again.',
+      );
+      expect(ctx.vsphere.uploadConfig).toEqual(CREDENTIALS);
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(false);
+    });
+
+    /**
      * Verifies: a relative path re-opens the dialog with an explanation, without verifying.
      * Interacts with: Files > Enter VM Credentials; DialogService.getFileUploadInfo (called again with a new title); VsphereService.verifyCredentials.
      * Data: path 'temp', then the user cancels.

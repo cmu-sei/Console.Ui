@@ -179,6 +179,10 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   readonly textTooltip = TEXT_TOOLTIP;
   readonly pasteDisabledTooltip = VSPHERE_PASTE_DISABLED_TOOLTIP;
   readonly toolbarPasteTooltip = VSPHERE_TOOLBAR_PASTE_TOOLTIP;
+
+  // The last credentials the API accepted; restored when the dialog is cancelled.
+  private verifiedUploadConfig: typeof this.vsphereService.uploadConfig | null =
+    null;
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -448,6 +452,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     // get new credentials and upload path
     this.dialogService.getFileUploadInfo(title).subscribe((enteredInfo) => {
       if (!enteredInfo?.username) {
+        this.restoreVerifiedCredentials();
         return;
       }
       this.vsphereService.uploadConfig.username = enteredInfo.username;
@@ -469,6 +474,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       this.vsphereService.verifyCredentials(this.vmId()).subscribe(
         () => {
           this.uploadEnabled = true;
+          this.verifiedUploadConfig = { ...this.vsphereService.uploadConfig };
           this.showMessage('Credentials Verified', '');
         },
         (error: HttpErrorResponse) => {
@@ -485,6 +491,18 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         },
       );
     });
+  }
+
+  private restoreVerifiedCredentials() {
+    if (this.verifiedUploadConfig) {
+      Object.assign(
+        this.vsphereService.uploadConfig,
+        this.verifiedUploadConfig,
+      );
+      this.uploadEnabled = true;
+    } else {
+      this.uploadEnabled = false;
+    }
   }
 
   uploadFileToVm(fileSelector) {
