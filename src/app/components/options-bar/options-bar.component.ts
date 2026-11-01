@@ -243,11 +243,13 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
     this.copyTryCount = 0;
     this.showConnectedUsers = true;
 
-    this.notificationService.tasksInProgress.subscribe((data) => {
-      if (!!data && data.length > 0) {
-        this.tasksInProgress = <Array<NotificationData>>data;
-      }
-    });
+    this.notificationService.tasksInProgress
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((data) => {
+        if (!!data && data.length > 0) {
+          this.tasksInProgress = <Array<NotificationData>>data;
+        }
+      });
     this.notificationService.connectToProgressHub(this.vmId());
 
     this.inFrame = inIframe();
@@ -286,11 +288,14 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   fullscreen() {
-    if (this.vsphereService.wmks.isFullScreen()) {
+    const wmks = this.vsphereService.wmks;
+    if (!wmks) {
+      console.log('no console to show fullscreen');
+    } else if (wmks.isFullScreen()) {
       // console.log('browser is fullscreen');
-    } else if (this.vsphereService.wmks.canFullScreen()) {
+    } else if (wmks.canFullScreen()) {
       // console.log('attempting fullscreen');
-      this.vsphereService.wmks.enterFullScreen();
+      wmks.enterFullScreen();
     } else {
       console.log('cannot do fullscreen');
     }
@@ -365,7 +370,7 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
 
   cad() {
     console.log('sending CAD');
-    this.vsphereService.wmks.sendCAD();
+    this.vsphereService.wmks?.sendCAD();
   }
 
   enableCopyPaste() {
@@ -661,14 +666,23 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
     const timeout = parseInt(timeoutStr);
     // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
     for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-      this.vsphereService.wmks.sendInputString(line);
-      this.vsphereService.wmks.sendInputString('\n');
+      // Re-read each line: the console can disconnect mid-paste.
+      const wmks = this.vsphereService.wmks;
+      if (!wmks) {
+        return;
+      }
+      wmks.sendInputString(line);
+      wmks.sendInputString('\n');
       await new Promise((r) => setTimeout(r, timeout));
     }
   }
 
   // `showTextIfBlocked` is the toolbar Copy's fallback; the Clipboard menu passes false.
   copyVmClipboard(showTextIfBlocked = true) {
+    if (!this.vsphereService.wmks) {
+      this.copyTryCount = 0;
+      return;
+    }
     if (this.copyTryCount === 0) {
       this.copyShowsTextIfBlocked = showTextIfBlocked;
     }
@@ -706,25 +720,15 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
 
   formatConnectedUser(users: string[] = null): string {
     const MAX_USERS = 2;
-    let output = '';
-    let count = 0;
-    if (users && users.length > 0) {
-      for (const u of users) {
-        if (count >= MAX_USERS) {
-          output +=
-            ' and ' + (users.length - MAX_USERS).toString() + 'others...';
-          break;
-        }
-        output += u + ', ';
-        count++;
-      }
-
-      output = output.slice(0, -2); // trim last comma
+    if (!users || users.length === 0) {
+      return '';
     }
-    if (count > 0) {
-      output = 'Connected: ' + output;
+    let output = users.slice(0, MAX_USERS).join(', ');
+    const others = users.length - MAX_USERS;
+    if (others > 0) {
+      output += ` and ${others} ${others === 1 ? 'other' : 'others'}`;
     }
-    return output;
+    return 'Connected: ' + output;
   }
 
   formatConnectedUserToolTip(users: string[] = null): string {

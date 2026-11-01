@@ -813,6 +813,30 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: once the bar is destroyed it stops listening for progress tasks.
+     * Interacts with: NotificationService.tasksInProgress (a root service subject that outlives the bar); ComponentFixture.destroy.
+     * Data: one running task pushed after destroy.
+     */
+    it('stops listening for progress tasks when destroyed', async () => {
+      const { fixture, component, tasksInProgress } = await renderOptionsBar();
+      fixture.destroy();
+
+      tasksInProgress.next([
+        {
+          taskId: 't1',
+          taskName: 'Upload',
+          taskType: 'File',
+          broadcastTime: '',
+          progress: '40',
+          state: 'running',
+        },
+      ]);
+
+      expect(component.tasksInProgress).toEqual([]);
+      expect(tasksInProgress.observed).toBe(false);
+    });
+
+    /**
      * Verifies: a progress hub that fails to connect adds no unhandled rejection of its own, although the bar drops the returned promise.
      * Interacts with: NotificationService.connectToProgressHub (a plain function returning a rejected promise with a handler already chained, as the service's connectionPromise has); captureUnhandledRxErrors.
      * Data: connectToProgressHub rejects with 'hub down'.
@@ -1629,27 +1653,45 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: sending dialog text without a console client rejects unhandled and shows no message (current behavior).
-     * Interacts with: the rendered Keyboard > Send Text menu; DialogService.sendText; the vSphere runtime edge; captureUnhandledRxErrors.
+     * Verifies: sending dialog text without a console client is a no-op rather than an unhandled error.
+     * Interacts with: the rendered Keyboard > Send Text menu; DialogService.sendText; captureUnhandledRxErrors.
      * Data: text 'hello', timeout '50', and a null WMKS client as after a disconnect.
      */
-    it('lets Send Text fail unhandled without a console client', async () => {
+    it('ignores Send Text without a console client', async () => {
       const errors = captureUnhandledRxErrors();
-      const { fixture, dialogs, vsphere, confirm } = await renderOptionsBar();
-      dialogs.sendText.mockReturnValue(
-        of({ textToSend: 'hello', timeout: '50' }),
-      );
+      const { fixture, dialogs, vsphere } = await renderOptionsBar();
+      dialogs.sendText.mockReturnValue(of({ textToSend: 'hello', timeout: '50' }));
       vsphere.wmks = null;
 
       await clickMenu(fixture, 'Keyboard', 'Text');
       await flush();
 
-      // Current behavior; see agent-docs/ui-test-bugs/console.ui.md.
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect((errors[0] as TypeError).message).toContain('sendInputString');
+      expect(errors).toEqual([]);
       expect(dialogs.sendText).toHaveBeenCalledOnce();
-      expect(dialogs.sendText).toHaveBeenCalledWith('Enter Text to Send');
-      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Verifies: the console actions that drive the WMKS client do nothing, rather than throw, while there is no client (disconnected).
+     * Interacts with: the OptionsBarComponent method behind each toolbar or menu action; a null VsphereService.wmks.
+     * Data: the action under test.
+     * Why: called directly: an error thrown from a template handler is reported, not thrown back to the test.
+     */
+    it.each<[string, (bar: OptionsBarComponent) => unknown]>([
+      ['Fullscreen', (bar) => bar.fullscreen()],
+      ['Ctrl-Alt-Del', (bar) => bar.cad()],
+      ['Copy', (bar) => bar.copyVmClipboard()],
+    ])('ignores %s without a console client', async (_action, act) => {
+      vi.useFakeTimers();
+      try {
+        const { vsphere, component, snackBar } = await renderOptionsBar();
+        vsphere.wmks = null;
+
+        expect(() => act(component)).not.toThrow();
+        await vi.runOnlyPendingTimersAsync();
+        expect(snackBar.open).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     /**
@@ -1739,15 +1781,16 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: with more than two users the summary is garbled.
+     * Verifies: with more than two users the summary names two and counts the rest.
      * Interacts with: formatConnectedUser().
-     * Data: four users.
+     * Data: the users under test.
      */
-    it('garbles the summary for more than two users', async () => {
+    it.each<[string[], string]>([
+      [['alice', 'bob', 'carol'], 'Connected: alice, bob and 1 other'],
+      [['alice', 'bob', 'carol', 'dave'], 'Connected: alice, bob and 2 others'],
+    ])('summarizes %j as %j', async (users, label) => {
       const { component } = await renderOptionsBar();
-      expect(
-        component.formatConnectedUser(['alice', 'bob', 'carol', 'dave']),
-      ).toBe('Connected: alice, bob,  and 2others.');
+      expect(component.formatConnectedUser(users)).toBe(label);
     });
   });
 });
