@@ -284,6 +284,14 @@ export class VsphereService {
     elem.style.pointerEvents = 'none';
     elem.tabIndex = -1;
 
+    // WMKS listens for keys on its container, so a canvas (or anything else
+    // in the console) that already has focus keeps sending them; drop it.
+    const consoleElem = elem.closest('#wmksContainer') ?? elem;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && consoleElem.contains(focused)) {
+      focused.blur();
+    }
+
     this.readOnlyCanvas = elem;
     this.readOnlyObserver = new MutationObserver((mutations) => {
       mutations.forEach((m) => {

@@ -211,6 +211,23 @@ describe('VsphereService', () => {
     });
 
     /**
+     * Verifies: turning read-only on while the canvas has focus takes focus off it, so keys the user is typing stop reaching the guest.
+     * Interacts with: real UserPermissionsService.readOnly$ over the route stub; #mainCanvas focus; document.activeElement.
+     * Data: view ControlViewVms; canvas focused; readOnly=true pushed to the route.
+     * Why: tabIndex -1 only takes the canvas out of the tab order; WMKS reads keys from the focused canvas.
+     */
+    it('takes focus off the canvas when read-only turns on', () => {
+      const { setQueryParams } = setup();
+      const canvas = addMainCanvas();
+      canvas.focus();
+      expect(document.activeElement).toBe(canvas);
+
+      setQueryParams({ readOnly: 'true' });
+
+      expect(document.activeElement).not.toBe(canvas);
+    });
+
+    /**
      * Verifies: a user who can see but not control the Vm gets a blocked canvas whatever the URL says.
      * Interacts with: real UserPermissionsService gate (denied) over permissionDataProviders; #mainCanvas.
      * Data: system ViewVms, team ViewTeamVms, view ViewViewVms (no control permission); ?readOnly=false; canvas present before the service starts.
