@@ -5,6 +5,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
   computed,
+  DoCheck,
   OnDestroy,
   OnInit,
   Pipe,
@@ -135,7 +136,7 @@ export class KeysPipe implements PipeTransform {
     ReactiveFormsModule,
   ],
 })
-export class OptionsBarComponent implements OnInit, OnDestroy {
+export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   vsphereService = inject(VsphereService);
   settingsService = inject(ComnSettingsService);
   private dialogService = inject(DialogService);
@@ -202,6 +203,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   );
 
   private readonly refreshNetworks = signal(0); // remove after refactoring to signals everywhere
+  // The model the network list was last built from.
+  private networksModel: VsphereVirtualMachine;
 
   readonly availableNetworksSorted = computed(() => {
     this.refreshNetworks();
@@ -262,6 +265,15 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     this.vsphereService.vmResolution
       .pipe(takeUntil(this.destroy$))
       .subscribe((res) => (this.currentVmContainerResolution = res));
+  }
+
+  ngDoCheck() {
+    // VsphereService.model is a plain field that connect(), Mount ISO and
+    // Network Cards replace, so check for a new one on every change detection.
+    if (this.vsphereService.model !== this.networksModel) {
+      this.networksModel = this.vsphereService.model;
+      this.refreshNetworks.update((v) => v + 1);
+    }
   }
 
   ngOnDestroy() {
@@ -325,7 +337,6 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         .changeNic(this.vmId(), adapter, networkRef)
         .subscribe((model: VmModel) => {
           this.vsphereService.model = model;
-          this.refreshNetworks.update((v) => v + 1);
         });
     };
 

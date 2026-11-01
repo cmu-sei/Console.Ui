@@ -959,6 +959,61 @@ describe('OptionsBarComponent', () => {
     });
   });
 
+  describe('network list refresh', () => {
+    const renamed = () =>
+      model({
+        networkCards: {
+          availableNetworks: { allowed: 'Allowed Network', fresh: 'Fresh Network' },
+          currentNetworks: { adapter1: 'fresh' },
+          readOnlyNetworks: [],
+        },
+      });
+
+    /**
+     * Verifies: when VsphereService replaces its Vm model (a reconnect re-fetches it), the adapter submenu lists the new model's networks.
+     * Interacts with: VsphereService.model replaced; fixture change detection; the Network Cards > adapter1 submenu (MatMenuHarness).
+     * Data: model with 'Allowed Network' current, replaced by one with 'Fresh Network' current.
+     */
+    it('lists the networks of a replaced Vm model', async () => {
+      const { fixture, vsphere } = await renderOptionsBar();
+      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
+        '✔ Allowed Network',
+        'Other Network',
+      ]);
+      await (await openMainMenu(fixture)).close();
+
+      vsphere.model = renamed();
+      fixture.detectChanges();
+
+      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
+        '✔ Fresh Network',
+        'Allowed Network',
+      ]);
+    });
+
+    /**
+     * Verifies: mounting an ISO stores the returned model, and the adapter submenu follows it.
+     * Interacts with: Files > Mount ISO; VsphereService.getIsos/mountIso (returns the new model); DialogService.mountIso; the Network Cards > adapter1 submenu.
+     * Data: mount returns a model whose current network is 'Fresh Network'.
+     */
+    it('lists the networks of the model a Mount ISO returns', async () => {
+      const { fixture, vsphere, dialogs } = await renderOptionsBar();
+      await openSubmenu(fixture, 'Network Cards', 'adapter1');
+      await (await openMainMenu(fixture)).close();
+      vsphere.mountIso = vi.fn(() => of(renamed()));
+      dialogs.mountIso.mockReturnValue(
+        of({ filename: 'tools.iso', mountValue: '[ds] tools.iso' }),
+      );
+
+      await clickMenu(fixture, 'Files', 'Mount ISO');
+
+      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
+        '✔ Fresh Network',
+        'Allowed Network',
+      ]);
+    });
+  });
+
   describe('snapshots', () => {
     const revertVms: PermissionGrants = { view: [AppViewPermission.RevertVms] };
 
