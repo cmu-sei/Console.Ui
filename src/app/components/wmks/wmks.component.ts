@@ -47,6 +47,7 @@ export class WmksComponent implements OnInit, OnDestroy {
   @ViewChild('wmksContainer') wmksContainer: ElementRef;
 
   public progressMessage = 'Connecting ...';
+  private connectingTicks = 0;
   public showWmks = true;
 
   ngOnInit(): void {
@@ -82,12 +83,14 @@ export class WmksComponent implements OnInit, OnDestroy {
   }
 
   private checkConnected() {
-    this.progressMessage = this.progressMessage + '...';
     if (!this.vmService.wmks) {
-      if (this.vmService.model.state === '0') {
+      // The message reflects the previous attempt; connect() is asynchronous.
+      if (this.vmService.connectErrorStatus === 0) {
         this.progressMessage = 'The VM Console API is currently not reachable.';
-      } else if (this.progressMessage.startsWith('The VM API')) {
-        this.progressMessage = 'Connecting ...';
+      } else {
+        this.connectingTicks = (this.connectingTicks % 3) + 1;
+        this.progressMessage =
+          'Connecting ' + '...'.repeat(this.connectingTicks);
       }
       this.vmService.connect(this.vmId, this.readOnly);
       console.log('The vm state is ' + this.vmService.model.state);

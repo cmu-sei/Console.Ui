@@ -171,14 +171,14 @@ describe('WmksComponent', () => {
   });
 
   /**
-   * Verifies: an unreachable API (HTTP status 0) never produces the "not reachable" message; the page keeps saying it is connecting.
-   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect error callback (model.state); the rendered progress heading.
-   * Data: HttpErrorResponse status 0 'Unknown Error'; one retry tick.
-   * Why: fake timers run the 5 second retry that re-reads model.state.
+   * Verifies: an unreachable API (HTTP status 0) says so, and the page goes back to connecting once the API answers.
+   * Interacts with: getVsphereVirtualMachine stub failing, then answering; real VsphereService.connect error callback; the rendered progress heading.
+   * Data: HttpErrorResponse status 0 'Unknown Error' for one attempt, then a running Vm without a ticket.
+   * Why: fake timers run the 5 second retry that reads the last attempt's result.
    */
-  it('never explains an unreachable API', async () => {
+  it('explains an unreachable API until it answers again', async () => {
     vi.useFakeTimers();
-    const { fixture, api, vsphere } = await renderWmks({ readOnly: false });
+    const { fixture, api } = await renderWmks({ readOnly: false });
     api.getVsphereVirtualMachine.mockReturnValue(
       throwError(
         () => new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
@@ -188,17 +188,52 @@ describe('WmksComponent', () => {
     await vi.advanceTimersByTimeAsync(5000);
     fixture.detectChanges();
 
-    expect(vsphere.model.state).toBe(
-      'Http failure response for (unknown url): 0 Unknown Error',
-    );
     expect(
-      screen.queryByRole('heading', {
-        name: 'The VM Console API is currently not reachable.',
-      }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: /^Connecting/ }),
+      screen.getByRole('heading', { name: 'The VM Console API is currently not reachable.' }),
     ).toBeInTheDocument();
+
+    api.getVsphereVirtualMachine.mockReturnValue(of(vsphereVm()));
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    fixture.detectChanges();
+
+    expect(screen.getByRole('heading', { name: /^Connecting/ })).toBeInTheDocument();
+  });
+
+  /**
+   * Verifies: a user the API refuses the Vm to (401 or 403) sees the lock placeholder instead of an endless "Connecting".
+   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect error callback (showLock); the rendered mat-icon (read from the DOM, as below).
+   * Data: HttpErrorResponse with the status under test.
+   */
+  it.each([401, 403])('shows the lock icon when the API answers %i', async (status) => {
+    const { fixture, container, api, vsphere } = await renderWmks();
+    api.getVsphereVirtualMachine.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status, statusText: 'Denied' })),
+    );
+
+    vsphere.connect('vm-1', false);
+    fixture.detectChanges();
+
+    expect(container.querySelector('mat-icon')).toHaveAttribute(
+      'data-mat-icon-name',
+      'ic_lock_outline_black_48px',
+    );
+  });
+
+  /**
+   * Verifies: the "Connecting" message animates within a fixed length instead of growing by '...' every attempt.
+   * Interacts with: the component's 5 second retry timer; the rendered progress heading.
+   * Data: a running Vm that never gets a ticket; ten retries.
+   * Why: fake timers run the 5 second retries.
+   */
+  it('keeps the connecting message a fixed length', async () => {
+    vi.useFakeTimers();
+    const { fixture } = await renderWmks({ readOnly: false });
+
+    await vi.advanceTimersByTimeAsync(50000);
+    fixture.detectChanges();
+
+    expect(screen.getByRole('heading', { name: /^Connecting \.{3,9}$/ })).toBeInTheDocument();
   });
 
   /**
@@ -228,7 +263,7 @@ describe('WmksComponent', () => {
   /**
    * Verifies: the lock placeholder renders when showLock is set.
    * Interacts with: real VsphereService.showLock; the rendered mat-icon (read from the DOM, as above).
-   * Data: showLock set by the test (nothing in the app sets it to true today).
+   * Data: showLock set by the test.
    */
   it('shows the lock icon when showLock is set', async () => {
     const { fixture, container, vsphere } = await renderWmks();

@@ -3,7 +3,7 @@
  * Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
  */
 
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { BehaviorSubject, interval, Observable } from 'rxjs';
 import { filter, map, startWith, take, takeWhile, tap } from 'rxjs/operators';
@@ -47,6 +47,8 @@ export class VsphereService {
   public showPoweringOff = false;
   public showError = false;
   public showLock = false;
+  /** HTTP status of the last failed connect() Vm request; null once one succeeds. */
+  public connectErrorStatus: number | null = null;
   public uploadConfig: any = {
     username: '',
     password: '',
@@ -190,6 +192,8 @@ export class VsphereService {
       .subscribe(
         (model) => {
           this.model = model;
+          this.connectErrorStatus = null;
+          this.showLock = false;
 
           // console.log('got vm model');
           if (model.state === 'error') {
@@ -238,6 +242,10 @@ export class VsphereService {
           this.model.name = 'Virtual Machine';
           this.model.id = id; // make sure that we dont lose the id
           this.model.state = error.message;
+          this.connectErrorStatus =
+            error instanceof HttpErrorResponse ? error.status : null;
+          this.showLock =
+            this.connectErrorStatus === 401 || this.connectErrorStatus === 403;
         },
       );
   }
