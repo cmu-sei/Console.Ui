@@ -97,6 +97,12 @@ const TOOLBAR_COPY_TOOLS_NOTE: Partial<
     VSPHERE_TOOLBAR_COPY_TOOLS_STOPPED_NOTE,
 };
 
+/** The ProblemDetails title of an API error, if its body is one. */
+function problemTitle(error: HttpErrorResponse): string | undefined {
+  const title = error.error?.title;
+  return typeof title === 'string' ? title : undefined;
+}
+
 @Pipe({
   name: 'keys',
   standalone: true,
@@ -466,11 +472,12 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
           this.showMessage('Credentials Verified', '');
         },
         (error: HttpErrorResponse) => {
-          // error.error.title contains the relevant message
+          // A ProblemDetails title carries the reason; other bodies have none.
+          const title = problemTitle(error) ?? '';
           this.uploadEnabled = false;
-          if (error.error.title.includes('credentials')) {
+          if (title.includes('credentials')) {
             this.enableFileUpload('Bad Credentials.  Please try again.');
-          } else if (error.error.title.includes('parameter')) {
+          } else if (title.includes('parameter')) {
             this.enableFileUpload('The entered path was not valid.');
           } else {
             this.enableFileUpload('Unhandled error. Please try again.');
@@ -505,7 +512,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         error: (error: HttpErrorResponse) => {
           this.showMessage(
             'Error Uploading File',
-            'Error: ' + error.error.title,
+            'Error: ' + (problemTitle(error) ?? error.message),
           );
           console.log(error);
         },

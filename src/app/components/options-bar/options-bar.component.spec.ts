@@ -1170,22 +1170,29 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: a credential check that fails with an empty error body crashes the error callback, so the user is never re-prompted.
+     * Verifies: a credential check that fails without a ProblemDetails body still re-prompts, with the generic reason.
      * Interacts with: Files > Enter VM Credentials; VsphereService.verifyCredentials rejecting; DialogService.getFileUploadInfo; rxjs unhandled-error hook.
-     * Data: HttpErrorResponse 401 with error null (an empty body, as JwtBearer sends).
+     * Data: HttpErrorResponse with the body under test: null (an empty body, as JwtBearer sends) or an HTML page (a proxy error).
      */
-    it('throws instead of re-prompting when the credential check fails with no body', async () => {
+    it.each<[string, unknown]>([
+      ['no body', null],
+      ['an HTML body', '<html>Bad Gateway</html>'],
+    ])('re-prompts when the credential check fails with %s', async (_body, error) => {
       const errors = captureUnhandledRxErrors();
       const ctx = await renderOptionsBar({ grants: fileGrants });
       ctx.vsphere.verifyCredentials = vi.fn(() =>
-        throwError(() => new HttpErrorResponse({ status: 401, error: null })),
+        throwError(() => new HttpErrorResponse({ status: 401, error })),
       );
+      // Cancel the re-prompt.
+      ctx.dialogs.getFileUploadInfo.mockReturnValue(of(undefined));
 
       await enterCredentials(ctx);
       await flush();
 
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenCalledOnce();
+      expect(errors).toEqual([]);
+      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
+        'Unhandled error. Please try again.',
+      );
       const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
       expect(await send.isDisabled()).toBe(true);
     });
@@ -1238,29 +1245,52 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: a failed upload with an empty error body shows no message, though the progress dialog still closes.
-     * Interacts with: user-event upload on #fileInput; VsphereService.sendFileToVm rejecting; CrucibleDialogService.confirm; rxjs unhandled-error hook.
-     * Data: HttpErrorResponse 401 with error null.
+     * Verifies: a failed upload shows the ProblemDetails title when there is one, and the HTTP error message otherwise, and the progress dialog still closes.
+     * Interacts with: user-event upload on #fileInput; VsphereService.sendFileToVm rejecting; CrucibleDialogService.confirm (message); rxjs unhandled-error hook.
+     * Data: HttpErrorResponse with the body under test: ProblemDetails, null (an empty 401), or an HTML 413 page from a proxy.
      */
-    it('shows no message when an upload fails with no error body', async () => {
+    it.each<[string, HttpErrorResponse, string]>([
+      [
+        'a ProblemDetails body',
+        new HttpErrorResponse({ status: 400, error: { title: 'Disk full' } }),
+        'Error: Disk full',
+      ],
+      [
+        'no body',
+        new HttpErrorResponse({
+          status: 401,
+          statusText: 'Unauthorized',
+          url: 'https://vm.test/upload',
+          error: null,
+        }),
+        'Error: Http failure response for https://vm.test/upload: 401 Unauthorized',
+      ],
+      [
+        'an HTML body',
+        new HttpErrorResponse({
+          status: 413,
+          statusText: 'Request Entity Too Large',
+          url: 'https://vm.test/upload',
+          error: '<html>413 Request Entity Too Large</html>',
+        }),
+        'Error: Http failure response for https://vm.test/upload: 413 Request Entity Too Large',
+      ],
+    ])('reports a failed upload with %s', async (_body, failure, message) => {
       const errors = captureUnhandledRxErrors();
       const user = userEvent.setup();
-      const { fixture, vsphere, confirm, progress, component } =
-        await renderOptionsBar({
-          grants: fileGrants,
-        });
-      vsphere.sendFileToVm = vi.fn(() =>
-        throwError(() => new HttpErrorResponse({ status: 401, error: null })),
-      );
+      const { fixture, vsphere, confirm, progress, component } = await renderOptionsBar({
+        grants: fileGrants,
+      });
+      vsphere.sendFileToVm = vi.fn(() => throwError(() => failure));
       const input = await openFileInput(fixture);
 
       await user.upload(input, new File(['a'], 'a.txt'));
       await flush();
 
-      // uploadFileToVm's error callback (options-bar.component.ts:474) reads error.error.title
-      // without a null check, so the empty body throws a TypeError before any message is shown.
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect(confirm).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Error Uploading File', message }),
+      );
       expect(progress.close).toHaveBeenCalled();
       expect(component.uploading).toBe(false);
     });
