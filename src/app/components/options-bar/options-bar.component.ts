@@ -648,7 +648,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   async paste(text: string, timeoutStr: string = '50') {
     const timeout = parseInt(timeoutStr);
-    for (const line of text.split('\n')) {
+    // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
       this.vsphereService.wmks.sendInputString(line);
       this.vsphereService.wmks.sendInputString('\n');
       await new Promise((r) => setTimeout(r, timeout));

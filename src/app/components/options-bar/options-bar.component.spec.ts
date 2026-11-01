@@ -1521,6 +1521,27 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: Windows (CRLF) and old Mac (CR) line endings type one Enter per line, the same as LF.
+     * Interacts with: user-event click on Paste; stubbed navigator.clipboard.readText; the fake WMKS client's sendInputString.
+     * Data: the clipboard text under test, two lines.
+     * Why: WMKS types '\r' as Enter, so a stray '\r' left on a line sends a second Enter.
+     */
+    it.each([
+      ['CRLF', 'one\r\ntwo'],
+      ['CR', 'one\rtwo'],
+    ])('types %s text with one Enter per line', async (_endings, text) => {
+      const user = userEvent.setup();
+      const { wmks } = await renderOptionsBar();
+      stubClipboard(text);
+
+      await user.click(screen.getByRole('button', { name: /^Paste/ }));
+
+      await vi.waitFor(() =>
+        expect(wmks.sendInputString.mock.calls).toEqual([['one'], ['\n'], ['two'], ['\n']]),
+      );
+    });
+
+    /**
      * Verifies: text from Keyboard > Send Text is typed with no delay between lines when no paste speed was chosen.
      * Interacts with: the Keyboard submenu (MatMenuHarness); DialogService.sendText (returns timeout null, as SendTextDialogComponent does); the fake WMKS client's sendInputString.
      * Data: 'one\ntwo'; timeout null.
