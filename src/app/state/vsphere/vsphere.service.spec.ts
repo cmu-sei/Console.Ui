@@ -577,6 +577,47 @@ describe('VsphereService', () => {
     });
 
     /**
+     * Verifies: a second CONNECTED (the client reconnecting) restarts the Tools poll rather than adding another one beside it.
+     * Interacts with: the interval/takeWhile poll started on CONNECTED; getVsphereVirtualMachineToolsStatus stub.
+     * Data: Tools reports toolsNotRunning throughout; CONNECTED twice.
+     * Why: this is real timer logic, so fake timers stand in for the 10 second interval.
+     */
+    it('runs one Tools poll across repeated connects', async () => {
+      const { client, api } = await connected();
+      vi.useFakeTimers();
+      api.getVsphereVirtualMachineToolsStatus.mockReturnValue(
+        of(VirtualMachineToolsStatus.toolsNotRunning),
+      );
+
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(10000);
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(3);
+    });
+
+    /**
+     * Verifies: the Tools poll stops when the console disconnects.
+     * Interacts with: the interval/takeWhile poll started on CONNECTED; the DISCONNECTED handler; disconnect(); getVsphereVirtualMachineToolsStatus stub.
+     * Data: Tools reports toolsNotRunning throughout; CONNECTED, then DISCONNECTED, then 30 seconds.
+     * Why: this is real timer logic, so fake timers stand in for the 10 second interval.
+     */
+    it('stops polling VMware Tools after a disconnect', async () => {
+      const { client, api } = await connected();
+      vi.useFakeTimers();
+      api.getVsphereVirtualMachineToolsStatus.mockReturnValue(
+        of(VirtualMachineToolsStatus.toolsNotRunning),
+      );
+
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      client.changeState(WMKS_CONST.ConnectionState.DISCONNECTED);
+      vi.advanceTimersByTime(30000);
+
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(1);
+    });
+
+    /**
      * Verifies: a failing Tools status request escapes to the global ErrorHandler on every poll, and polling carries on.
      * Interacts with: the interval/takeWhile poll started on CONNECTED; getVsphereVirtualMachineToolsStatus stub erroring; rxjs unhandled-error hook.
      * Data: Tools reports toolsNotRunning on the first check, then every request fails with a 500.

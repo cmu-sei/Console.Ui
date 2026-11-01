@@ -80,6 +80,8 @@ export class VsphereService {
   private apiUrl: string;
   // The connect() Vm request still waiting on the API, if any.
   private connectSubscription: Subscription | null = null;
+  // Polls VMware Tools status while the console is connected.
+  private toolsPollSubscription: Subscription | null = null;
   private readOnlyObserver: MutationObserver | null = null;
   private readOnlyCanvas: HTMLElement | null = null;
   private pointerEvents;
@@ -355,7 +357,8 @@ export class VsphereService {
               break;
           }
 
-          interval(10000)
+          this.toolsPollSubscription?.unsubscribe();
+          this.toolsPollSubscription = interval(10000)
             .pipe(
               startWith(0),
               takeWhile(
@@ -498,6 +501,8 @@ export class VsphereService {
     // A reply for the console being torn down must not create a client.
     this.connectSubscription?.unsubscribe();
     this.connectSubscription = null;
+    this.toolsPollSubscription?.unsubscribe();
+    this.toolsPollSubscription = null;
 
     if (this.wmks != null) {
       this.wmks.unregister();
