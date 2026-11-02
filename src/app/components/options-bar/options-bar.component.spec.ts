@@ -1016,6 +1016,27 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: change detection on an unchanged model keeps the adapter items' DOM nodes; the list is tracked by adapter key, since it is rebuilt with new objects whenever it is recomputed (NG0956 otherwise, and the open submenu's trigger would be torn down).
+     * Interacts with: fixture change detection; the Network Cards submenu's adapter buttons.
+     * Data: the default model with adapter 'adapter1'.
+     */
+    it('keeps the adapter items across change detection', async () => {
+      const { fixture } = await renderOptionsBar();
+      await openSubmenu(fixture, 'Network Cards', 'adapter1');
+      const adapter = () =>
+        Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item')).find(
+          (el) => el.textContent?.trim() === 'adapter1',
+        );
+      const before = adapter();
+      expect(before).toBeTruthy();
+
+      fixture.detectChanges();
+      fixture.detectChanges();
+
+      expect(adapter()).toBe(before);
+    });
+
+    /**
      * Verifies: mounting an ISO stores the returned model, and the adapter submenu follows it.
      * Interacts with: Files > Mount ISO; VsphereService.getIsos/mountIso (returns the new model); DialogService.mountIso; the Network Cards > adapter1 submenu.
      * Data: mount returns a model whose current network is 'Fresh Network'.
