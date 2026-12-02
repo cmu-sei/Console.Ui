@@ -143,17 +143,33 @@ export class SignalRService {
     });
   }
 
+  // Window focus and blur call these whenever they like, including while the hub is reconnecting
+  // (say after a VM API restart), when invoke() rejects. The choice is recorded either way, and
+  // joinGroups() re-sends the active Vm once the hub is back, so a call made while it is down is
+  // skipped rather than surfacing as an unhandled error.
   public setActiveVirtualMachine(vmId: string) {
     this.activeVmId = vmId;
-    this.startConnection().then(() => {
-      this.hubConnection.invoke('SetActiveVirtualMachine', vmId);
-    });
+    this.startConnection().then(() =>
+      this.invokeWhenConnected('SetActiveVirtualMachine', vmId),
+    );
   }
 
   public unsetActiveVirtualMachine() {
     this.activeVmId = null;
-    this.startConnection().then(() => {
-      this.hubConnection.invoke('UnsetActiveVirtualMachine');
+    this.startConnection().then(() =>
+      this.invokeWhenConnected('UnsetActiveVirtualMachine'),
+    );
+  }
+
+  private invokeWhenConnected(
+    method: string,
+    ...args: unknown[]
+  ): Promise<void> {
+    if (this.hubConnection.state !== signalR.HubConnectionState.Connected) {
+      return Promise.resolve();
+    }
+    return this.hubConnection.invoke(method, ...args).catch((err) => {
+      console.log(`${method} failed`, err);
     });
   }
 

@@ -19,7 +19,7 @@ import {
   screen,
 } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import {
   ComnAuthQuery,
   ComnAuthService,
@@ -813,6 +813,30 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: once the bar is destroyed it stops listening for progress tasks.
+     * Interacts with: NotificationService.tasksInProgress (a root service subject that outlives the bar); ComponentFixture.destroy.
+     * Data: one running task pushed after destroy.
+     */
+    it('stops listening for progress tasks when destroyed', async () => {
+      const { fixture, component, tasksInProgress } = await renderOptionsBar();
+      fixture.destroy();
+
+      tasksInProgress.next([
+        {
+          taskId: 't1',
+          taskName: 'Upload',
+          taskType: 'File',
+          broadcastTime: '',
+          progress: '40',
+          state: 'running',
+        },
+      ]);
+
+      expect(component.tasksInProgress).toEqual([]);
+      expect(tasksInProgress.observed).toBe(false);
+    });
+
+    /**
      * Verifies: a progress hub that fails to connect adds no unhandled rejection of its own, although the bar drops the returned promise.
      * Interacts with: NotificationService.connectToProgressHub (a plain function returning a rejected promise with a handler already chained, as the service's connectionPromise has); captureUnhandledRxErrors.
      * Data: connectToProgressHub rejects with 'hub down'.
@@ -956,6 +980,88 @@ describe('OptionsBarComponent', () => {
       await adapter.close();
       const reopened = await openSubmenu(fixture, 'Network Cards', 'adapter1');
       expect(await itemTexts(reopened)).toHaveLength(3);
+    });
+  });
+
+  describe('network list refresh', () => {
+    const renamed = () =>
+      model({
+        networkCards: {
+          availableNetworks: {
+            allowed: 'Allowed Network',
+            fresh: 'Fresh Network',
+          },
+          currentNetworks: { adapter1: 'fresh' },
+          readOnlyNetworks: [],
+        },
+      });
+
+    /**
+     * Verifies: when VsphereService replaces its Vm model (a reconnect re-fetches it), the adapter submenu lists the new model's networks.
+     * Interacts with: VsphereService.model replaced; fixture change detection; the Network Cards > adapter1 submenu (MatMenuHarness).
+     * Data: model with 'Allowed Network' current, replaced by one with 'Fresh Network' current.
+     */
+    it('lists the networks of a replaced Vm model', async () => {
+      const { fixture, vsphere } = await renderOptionsBar();
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Allowed Network', 'Other Network']);
+      await (await openMainMenu(fixture)).close();
+
+      vsphere.model = renamed();
+      fixture.detectChanges();
+
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Fresh Network', 'Allowed Network']);
+    });
+
+    /**
+     * Verifies: change detection on an unchanged model keeps the adapter items' DOM nodes; the list is tracked by adapter key, since it is rebuilt with new objects whenever it is recomputed (NG0956 otherwise, and the open submenu's trigger would be torn down).
+     * Interacts with: fixture change detection; the Network Cards submenu's adapter buttons.
+     * Data: the default model with adapter 'adapter1'.
+     */
+    it('keeps the adapter items across change detection', async () => {
+      const { fixture } = await renderOptionsBar();
+      await openSubmenu(fixture, 'Network Cards', 'adapter1');
+      const adapter = () =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item'),
+        ).find((el) => el.textContent?.trim() === 'adapter1');
+      const before = adapter();
+      expect(before).toBeTruthy();
+
+      fixture.detectChanges();
+      fixture.detectChanges();
+
+      expect(adapter()).toBe(before);
+    });
+
+    /**
+     * Verifies: mounting an ISO stores the returned model, and the adapter submenu follows it.
+     * Interacts with: Files > Mount ISO; VsphereService.getIsos/mountIso (returns the new model); DialogService.mountIso; the Network Cards > adapter1 submenu.
+     * Data: mount returns a model whose current network is 'Fresh Network'.
+     */
+    it('lists the networks of the model a Mount ISO returns', async () => {
+      const { fixture, vsphere, dialogs } = await renderOptionsBar();
+      await openSubmenu(fixture, 'Network Cards', 'adapter1');
+      await (await openMainMenu(fixture)).close();
+      vsphere.mountIso = vi.fn(() => of(renamed()));
+      dialogs.mountIso.mockReturnValue(
+        of({ filename: 'tools.iso', mountValue: '[ds] tools.iso' }),
+      );
+
+      await clickMenu(fixture, 'Files', 'Mount ISO');
+
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Fresh Network', 'Allowed Network']);
     });
   });
 
@@ -1126,6 +1232,69 @@ describe('OptionsBarComponent', () => {
     );
 
     /**
+     * Verifies: cancelling Enter VM Credentials keeps the credentials verified earlier, so Send File and Download File still go out with them.
+     * Interacts with: Files > Enter VM Credentials twice (DialogService.getFileUploadInfo: credentials, then cancelled); VsphereService.uploadConfig; the Send File To VM item.
+     * Data: CREDENTIALS verified, then the dialog closed without a result.
+     */
+    it('keeps the verified credentials when Enter VM Credentials is cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      await enterCredentials(ctx);
+
+      await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+
+      expect(ctx.vsphere.uploadConfig).toEqual(CREDENTIALS);
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(false);
+    });
+
+    /**
+     * Verifies: a verification that finishes after the dialog was reopened and cancelled does not enable transfers with the blanked credentials.
+     * Interacts with: Files > Enter VM Credentials twice; VsphereService.verifyCredentials held pending; DialogService.getFileUploadInfo (credentials, then cancelled); the Send File To VM item.
+     * Data: CREDENTIALS submitted, verification pending, dialog reopened and cancelled, then verification succeeds.
+     */
+    it('ignores a verification that finishes after the dialog was cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      const pending = new Subject<undefined>();
+      ctx.vsphere.verifyCredentials = vi.fn(() => pending);
+      await enterCredentials(ctx);
+      await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+
+      pending.next(undefined);
+      pending.complete();
+
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(true);
+    });
+
+    /**
+     * Verifies: cancelling the re-prompt after rejected credentials goes back to the credentials verified earlier, rather than leaving the rejected ones in place.
+     * Interacts with: Files > Enter VM Credentials; VsphereService.verifyCredentials (succeeds, then rejects); DialogService.getFileUploadInfo (re-prompt cancelled); VsphereService.uploadConfig.
+     * Data: CREDENTIALS verified; then user 'wrong' rejected with 'Invalid credentials'.
+     */
+    it('goes back to the verified credentials when a re-prompt is cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      await enterCredentials(ctx);
+      ctx.vsphere.verifyCredentials = vi.fn(() =>
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 400,
+              error: { title: 'Invalid credentials' },
+            }),
+        ),
+      );
+
+      await enterCredentials(ctx, { ...CREDENTIALS, username: 'wrong' });
+
+      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
+        'Bad Credentials.  Please try again.',
+      );
+      expect(ctx.vsphere.uploadConfig).toEqual(CREDENTIALS);
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(false);
+    });
+
+    /**
      * Verifies: a relative path re-opens the dialog with an explanation, without verifying.
      * Interacts with: Files > Enter VM Credentials; DialogService.getFileUploadInfo (called again with a new title); VsphereService.verifyCredentials.
      * Data: path 'temp', then the user cancels.
@@ -1170,25 +1339,39 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: a credential check that fails with an empty error body crashes the error callback, so the user is never re-prompted.
+     * Verifies: a credential check that fails without a ProblemDetails body still re-prompts, with the generic reason.
      * Interacts with: Files > Enter VM Credentials; VsphereService.verifyCredentials rejecting; DialogService.getFileUploadInfo; rxjs unhandled-error hook.
-     * Data: HttpErrorResponse 401 with error null (an empty body, as JwtBearer sends).
+     * Data: HttpErrorResponse with the body under test: null (an empty body, as JwtBearer sends) or an HTML page (a proxy error).
      */
-    it('throws instead of re-prompting when the credential check fails with no body', async () => {
-      const errors = captureUnhandledRxErrors();
-      const ctx = await renderOptionsBar({ grants: fileGrants });
-      ctx.vsphere.verifyCredentials = vi.fn(() =>
-        throwError(() => new HttpErrorResponse({ status: 401, error: null })),
-      );
+    it.each<[string, unknown]>([
+      ['no body', null],
+      ['an HTML body', '<html>Bad Gateway</html>'],
+    ])(
+      're-prompts when the credential check fails with %s',
+      async (_body, error) => {
+        const errors = captureUnhandledRxErrors();
+        const ctx = await renderOptionsBar({ grants: fileGrants });
+        ctx.vsphere.verifyCredentials = vi.fn(() =>
+          throwError(() => new HttpErrorResponse({ status: 401, error })),
+        );
+        // Cancel the re-prompt.
+        ctx.dialogs.getFileUploadInfo.mockReturnValue(of(undefined));
 
-      await enterCredentials(ctx);
-      await flush();
+        await enterCredentials(ctx);
+        await flush();
 
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenCalledOnce();
-      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
-      expect(await send.isDisabled()).toBe(true);
-    });
+        expect(errors).toEqual([]);
+        expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
+          'Unhandled error. Please try again.',
+        );
+        const send = await findMenuItem(
+          ctx.fixture,
+          'Files',
+          'Send File To VM',
+        );
+        expect(await send.isDisabled()).toBe(true);
+      },
+    );
 
     /**
      * Verifies: Send File To VM opens the hidden file picker once credentials have been verified.
@@ -1238,29 +1421,53 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: a failed upload with an empty error body shows no message, though the progress dialog still closes.
-     * Interacts with: user-event upload on #fileInput; VsphereService.sendFileToVm rejecting; CrucibleDialogService.confirm; rxjs unhandled-error hook.
-     * Data: HttpErrorResponse 401 with error null.
+     * Verifies: a failed upload shows the ProblemDetails title when there is one, and the HTTP error message otherwise, and the progress dialog still closes.
+     * Interacts with: user-event upload on #fileInput; VsphereService.sendFileToVm rejecting; CrucibleDialogService.confirm (message); rxjs unhandled-error hook.
+     * Data: HttpErrorResponse with the body under test: ProblemDetails, null (an empty 401), or an HTML 413 page from a proxy.
      */
-    it('shows no message when an upload fails with no error body', async () => {
+    it.each<[string, HttpErrorResponse, string]>([
+      [
+        'a ProblemDetails body',
+        new HttpErrorResponse({ status: 400, error: { title: 'Disk full' } }),
+        'Error: Disk full',
+      ],
+      [
+        'no body',
+        new HttpErrorResponse({
+          status: 401,
+          statusText: 'Unauthorized',
+          url: 'https://vm.test/upload',
+          error: null,
+        }),
+        'Error: Http failure response for https://vm.test/upload: 401 Unauthorized',
+      ],
+      [
+        'an HTML body',
+        new HttpErrorResponse({
+          status: 413,
+          statusText: 'Request Entity Too Large',
+          url: 'https://vm.test/upload',
+          error: '<html>413 Request Entity Too Large</html>',
+        }),
+        'Error: Http failure response for https://vm.test/upload: 413 Request Entity Too Large',
+      ],
+    ])('reports a failed upload with %s', async (_body, failure, message) => {
       const errors = captureUnhandledRxErrors();
       const user = userEvent.setup();
       const { fixture, vsphere, confirm, progress, component } =
         await renderOptionsBar({
           grants: fileGrants,
         });
-      vsphere.sendFileToVm = vi.fn(() =>
-        throwError(() => new HttpErrorResponse({ status: 401, error: null })),
-      );
+      vsphere.sendFileToVm = vi.fn(() => throwError(() => failure));
       const input = await openFileInput(fixture);
 
       await user.upload(input, new File(['a'], 'a.txt'));
       await flush();
 
-      // uploadFileToVm's error callback (options-bar.component.ts:474) reads error.error.title
-      // without a null check, so the empty body throws a TypeError before any message is shown.
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect(confirm).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+      expect(confirm).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Error Uploading File', message }),
+      );
       expect(progress.close).toHaveBeenCalled();
       expect(component.uploading).toBe(false);
     });
@@ -1451,6 +1658,32 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: Windows (CRLF) and old Mac (CR) line endings type one Enter per line, the same as LF.
+     * Interacts with: user-event click on Paste; stubbed navigator.clipboard.readText; the fake WMKS client's sendInputString.
+     * Data: the clipboard text under test, two lines.
+     * Why: WMKS types '\r' as Enter, so a stray '\r' left on a line sends a second Enter.
+     */
+    it.each([
+      ['CRLF', 'one\r\ntwo'],
+      ['CR', 'one\rtwo'],
+    ])('types %s text with one Enter per line', async (_endings, text) => {
+      const user = userEvent.setup();
+      const { wmks } = await renderOptionsBar();
+      stubClipboard(text);
+
+      await user.click(screen.getByRole('button', { name: /^Paste/ }));
+
+      await vi.waitFor(() =>
+        expect(wmks.sendInputString.mock.calls).toEqual([
+          ['one'],
+          ['\n'],
+          ['two'],
+          ['\n'],
+        ]),
+      );
+    });
+
+    /**
      * Verifies: text from Keyboard > Send Text is typed with no delay between lines when no paste speed was chosen.
      * Interacts with: the Keyboard submenu (MatMenuHarness); DialogService.sendText (returns timeout null, as SendTextDialogComponent does); the fake WMKS client's sendInputString.
      * Data: 'one\ntwo'; timeout null.
@@ -1483,13 +1716,13 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: sending dialog text without a console client rejects unhandled and shows no message (current behavior).
-     * Interacts with: the rendered Keyboard > Send Text menu; DialogService.sendText; the vSphere runtime edge; captureUnhandledRxErrors.
+     * Verifies: sending dialog text without a console client is a no-op rather than an unhandled error.
+     * Interacts with: the rendered Keyboard > Send Text menu; DialogService.sendText; captureUnhandledRxErrors.
      * Data: text 'hello', timeout '50', and a null WMKS client as after a disconnect.
      */
-    it('lets Send Text fail unhandled without a console client', async () => {
+    it('ignores Send Text without a console client', async () => {
       const errors = captureUnhandledRxErrors();
-      const { fixture, dialogs, vsphere, confirm } = await renderOptionsBar();
+      const { fixture, dialogs, vsphere } = await renderOptionsBar();
       dialogs.sendText.mockReturnValue(
         of({ textToSend: 'hello', timeout: '50' }),
       );
@@ -1498,12 +1731,32 @@ describe('OptionsBarComponent', () => {
       await clickMenu(fixture, 'Keyboard', 'Text');
       await flush();
 
-      // Current behavior; see agent-docs/ui-test-bugs/console.ui.md.
-      expect(errors).toEqual([expect.any(TypeError)]);
-      expect((errors[0] as TypeError).message).toContain('sendInputString');
+      expect(errors).toEqual([]);
       expect(dialogs.sendText).toHaveBeenCalledOnce();
-      expect(dialogs.sendText).toHaveBeenCalledWith('Enter Text to Send');
-      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Verifies: the console actions that drive the WMKS client do nothing, rather than throw, while there is no client (disconnected).
+     * Interacts with: the OptionsBarComponent method behind each toolbar or menu action; a null VsphereService.wmks.
+     * Data: the action under test.
+     * Why: called directly: an error thrown from a template handler is reported, not thrown back to the test.
+     */
+    it.each<[string, (bar: OptionsBarComponent) => unknown]>([
+      ['Fullscreen', (bar) => bar.fullscreen()],
+      ['Ctrl-Alt-Del', (bar) => bar.cad()],
+      ['Copy', (bar) => bar.copyVmClipboard()],
+    ])('ignores %s without a console client', async (_action, act) => {
+      vi.useFakeTimers();
+      try {
+        const { vsphere, component, snackBar } = await renderOptionsBar();
+        vsphere.wmks = null;
+
+        expect(() => act(component)).not.toThrow();
+        await vi.runOnlyPendingTimersAsync();
+        expect(snackBar.open).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     /**
@@ -1593,15 +1846,16 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: with more than two users the summary is garbled.
+     * Verifies: with more than two users the summary names two and counts the rest.
      * Interacts with: formatConnectedUser().
-     * Data: four users.
+     * Data: the users under test.
      */
-    it('garbles the summary for more than two users', async () => {
+    it.each<[string[], string]>([
+      [['alice', 'bob', 'carol'], 'Connected: alice, bob and 1 other'],
+      [['alice', 'bob', 'carol', 'dave'], 'Connected: alice, bob and 2 others'],
+    ])('summarizes %j as %j', async (users, label) => {
       const { component } = await renderOptionsBar();
-      expect(
-        component.formatConnectedUser(['alice', 'bob', 'carol', 'dave']),
-      ).toBe('Connected: alice, bob,  and 2others.');
+      expect(component.formatConnectedUser(users)).toBe(label);
     });
   });
 });

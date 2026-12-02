@@ -5,6 +5,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
   computed,
+  DoCheck,
   OnDestroy,
   OnInit,
   Pipe,
@@ -97,6 +98,28 @@ const TOOLBAR_COPY_TOOLS_NOTE: Partial<
     VSPHERE_TOOLBAR_COPY_TOOLS_STOPPED_NOTE,
 };
 
+/** The WMKS client calls this component makes; the WMKS SDK ships no types. */
+interface WmksConsole {
+  isFullScreen(): boolean;
+  canFullScreen(): boolean;
+  enterFullScreen(): void;
+  sendInputString(text: string): void;
+}
+
+/** The VM credentials the console sends with file transfers. */
+interface UploadConfig {
+  username: string;
+  password: string;
+  filepath: string;
+}
+
+/** The ProblemDetails title of an API error, if its body is one. */
+function problemTitle(error: HttpErrorResponse): string | undefined {
+  const body = error.error as { title?: unknown } | null | undefined;
+  const title = body?.title;
+  return typeof title === 'string' ? title : undefined;
+}
+
 @Pipe({
   name: 'keys',
   standalone: true,
@@ -129,7 +152,7 @@ export class KeysPipe implements PipeTransform {
     ReactiveFormsModule,
   ],
 })
-export class OptionsBarComponent implements OnInit, OnDestroy {
+export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   vsphereService = inject(VsphereService);
   settingsService = inject(ComnSettingsService);
   private dialogService = inject(DialogService);
@@ -173,6 +196,10 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   readonly textTooltip = TEXT_TOOLTIP;
   readonly pasteDisabledTooltip = VSPHERE_PASTE_DISABLED_TOOLTIP;
   readonly toolbarPasteTooltip = VSPHERE_TOOLBAR_PASTE_TOOLTIP;
+
+  // The last credentials the API accepted; restored when the dialog is cancelled.
+  private verifiedUploadConfig: UploadConfig | null = null;
+  private credentialAttempt = 0;
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -192,6 +219,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   );
 
   private readonly refreshNetworks = signal(0); // remove after refactoring to signals everywhere
+  // The model the network list was last built from.
+  private networksModel: VsphereVirtualMachine;
 
   readonly availableNetworksSorted = computed(() => {
     this.refreshNetworks();
@@ -230,11 +259,13 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     this.copyTryCount = 0;
     this.showConnectedUsers = true;
 
-    this.notificationService.tasksInProgress.subscribe((data) => {
-      if (!!data && data.length > 0) {
-        this.tasksInProgress = <Array<NotificationData>>data;
-      }
-    });
+    this.notificationService.tasksInProgress
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((data) => {
+        if (!!data && data.length > 0) {
+          this.tasksInProgress = <Array<NotificationData>>data;
+        }
+      });
     this.notificationService.connectToProgressHub(this.vmId());
 
     this.inFrame = inIframe();
@@ -254,6 +285,15 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       .subscribe((res) => (this.currentVmContainerResolution = res));
   }
 
+  ngDoCheck() {
+    // VsphereService.model is a plain field that connect(), Mount ISO and
+    // Network Cards replace, so check for a new one on every change detection.
+    if (this.vsphereService.model !== this.networksModel) {
+      this.networksModel = this.vsphereService.model;
+      this.refreshNetworks.update((v) => v + 1);
+    }
+  }
+
   ngOnDestroy() {
     this.destroy$.next(null);
     this.destroy$.complete();
@@ -264,11 +304,14 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   }
 
   fullscreen() {
-    if (this.vsphereService.wmks.isFullScreen()) {
+    const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
+    if (!wmks) {
+      console.log('no console to show fullscreen');
+    } else if (wmks.isFullScreen()) {
       // console.log('browser is fullscreen');
-    } else if (this.vsphereService.wmks.canFullScreen()) {
+    } else if (wmks.canFullScreen()) {
       // console.log('attempting fullscreen');
-      this.vsphereService.wmks.enterFullScreen();
+      wmks.enterFullScreen();
     } else {
       console.log('cannot do fullscreen');
     }
@@ -315,7 +358,6 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         .changeNic(this.vmId(), adapter, networkRef)
         .subscribe((model: VmModel) => {
           this.vsphereService.model = model;
-          this.refreshNetworks.update((v) => v + 1);
         });
     };
 
@@ -344,7 +386,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   cad() {
     console.log('sending CAD');
-    this.vsphereService.wmks.sendCAD();
+    this.vsphereService.wmks?.sendCAD();
   }
 
   enableCopyPaste() {
@@ -426,6 +468,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   }
 
   enableFileUpload(title) {
+    // Verification results from an earlier dialog are stale from here on.
+    const attempt = ++this.credentialAttempt;
     this.vsphereService.uploadConfig.username = '';
     this.vsphereService.uploadConfig.password = '';
     this.vsphereService.uploadConfig.filepath = '';
@@ -442,6 +486,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     // get new credentials and upload path
     this.dialogService.getFileUploadInfo(title).subscribe((enteredInfo) => {
       if (!enteredInfo?.username) {
+        this.restoreVerifiedCredentials();
         return;
       }
       this.vsphereService.uploadConfig.username = enteredInfo.username;
@@ -462,15 +507,25 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       }
       this.vsphereService.verifyCredentials(this.vmId()).subscribe(
         () => {
+          if (attempt !== this.credentialAttempt) {
+            return;
+          }
           this.uploadEnabled = true;
+          this.verifiedUploadConfig = {
+            ...(this.vsphereService.uploadConfig as UploadConfig),
+          };
           this.showMessage('Credentials Verified', '');
         },
         (error: HttpErrorResponse) => {
-          // error.error.title contains the relevant message
+          // A ProblemDetails title carries the reason; other bodies have none.
+          if (attempt !== this.credentialAttempt) {
+            return;
+          }
+          const title = problemTitle(error) ?? '';
           this.uploadEnabled = false;
-          if (error.error.title.includes('credentials')) {
+          if (title.includes('credentials')) {
             this.enableFileUpload('Bad Credentials.  Please try again.');
-          } else if (error.error.title.includes('parameter')) {
+          } else if (title.includes('parameter')) {
             this.enableFileUpload('The entered path was not valid.');
           } else {
             this.enableFileUpload('Unhandled error. Please try again.');
@@ -478,6 +533,18 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         },
       );
     });
+  }
+
+  private restoreVerifiedCredentials() {
+    if (this.verifiedUploadConfig) {
+      Object.assign(
+        this.vsphereService.uploadConfig,
+        this.verifiedUploadConfig,
+      );
+      this.uploadEnabled = true;
+    } else {
+      this.uploadEnabled = false;
+    }
   }
 
   uploadFileToVm(fileSelector) {
@@ -505,7 +572,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         error: (error: HttpErrorResponse) => {
           this.showMessage(
             'Error Uploading File',
-            'Error: ' + error.error.title,
+            'Error: ' + (problemTitle(error) ?? error.message),
           );
           console.log(error);
         },
@@ -623,15 +690,25 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   async paste(text: string, timeoutStr: string = '50') {
     const timeout = parseInt(timeoutStr);
-    for (const line of text.split('\n')) {
-      this.vsphereService.wmks.sendInputString(line);
-      this.vsphereService.wmks.sendInputString('\n');
+    // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+      // Re-read each line: the console can disconnect mid-paste.
+      const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
+      if (!wmks) {
+        return;
+      }
+      wmks.sendInputString(line);
+      wmks.sendInputString('\n');
       await new Promise((r) => setTimeout(r, timeout));
     }
   }
 
   // `showTextIfBlocked` is the toolbar Copy's fallback; the Clipboard menu passes false.
   copyVmClipboard(showTextIfBlocked = true) {
+    if (!this.vsphereService.wmks) {
+      this.copyTryCount = 0;
+      return;
+    }
     if (this.copyTryCount === 0) {
       this.copyShowsTextIfBlocked = showTextIfBlocked;
     }
@@ -669,25 +746,15 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   formatConnectedUser(users: string[] = null): string {
     const MAX_USERS = 2;
-    let output = '';
-    let count = 0;
-    if (users && users.length > 0) {
-      for (const u of users) {
-        if (count >= MAX_USERS) {
-          output +=
-            ' and ' + (users.length - MAX_USERS).toString() + 'others...';
-          break;
-        }
-        output += u + ', ';
-        count++;
-      }
-
-      output = output.slice(0, -2); // trim last comma
+    if (!users || users.length === 0) {
+      return '';
     }
-    if (count > 0) {
-      output = 'Connected: ' + output;
+    let output = users.slice(0, MAX_USERS).join(', ');
+    const others = users.length - MAX_USERS;
+    if (others > 0) {
+      output += ` and ${others} ${others === 1 ? 'other' : 'others'}`;
     }
-    return output;
+    return 'Connected: ' + output;
   }
 
   formatConnectedUserToolTip(users: string[] = null): string {

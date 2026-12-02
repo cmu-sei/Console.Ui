@@ -3,6 +3,7 @@
 
 import {
   ChangeDetectionStrategy,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   HostListener,
@@ -30,6 +31,7 @@ declare var WMKS: any; // needed to check values
 })
 export class WmksComponent implements OnInit, OnDestroy {
   vmService = inject(VsphereService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
 
   @Input() readOnly: boolean;
 
@@ -47,6 +49,7 @@ export class WmksComponent implements OnInit, OnDestroy {
   @ViewChild('wmksContainer') wmksContainer: ElementRef;
 
   public progressMessage = 'Connecting ...';
+  private connectingTicks = 0;
   public showWmks = true;
 
   ngOnInit(): void {
@@ -82,18 +85,24 @@ export class WmksComponent implements OnInit, OnDestroy {
   }
 
   private checkConnected() {
-    this.progressMessage = this.progressMessage + '...';
     if (!this.vmService.wmks) {
-      if (this.vmService.model.state === '0') {
+      // The message reflects the previous attempt; connect() is asynchronous.
+      if (this.vmService.connectErrorStatus === 0) {
         this.progressMessage = 'The VM Console API is currently not reachable.';
-      } else if (this.progressMessage.startsWith('The VM API')) {
-        this.progressMessage = 'Connecting ...';
+      } else {
+        this.connectingTicks = (this.connectingTicks % 3) + 1;
+        this.progressMessage =
+          'Connecting ' + '...'.repeat(this.connectingTicks);
       }
+      // The console page above is OnPush, and this timer is the only thing that
+      // changes the message, so mark the view or the screen keeps the old one.
+      this.changeDetector.markForCheck();
       this.vmService.connect(this.vmId, this.readOnly);
       console.log('The vm state is ' + this.vmService.model.state);
     } else {
       console.log('Connected');
       this.progressMessage = 'Connecting ...';
+      this.changeDetector.markForCheck();
       let state = this.vmService.wmks.getConnectionState();
       console.log('state=' + state);
 

@@ -16,6 +16,8 @@ export class NotificationService {
   private connectionPromise: Promise<void>;
 
   private vmId: string;
+  // The Vm group this connection is in; a new server connection is in none.
+  private joinedVmId: string;
   private apiUrl: string;
 
   public tasksInProgress = new BehaviorSubject<Array<NotificationData>>(
@@ -36,6 +38,7 @@ export class NotificationService {
     this.vmId = vmId;
 
     if (this.connectionPromise) {
+      this.moveToVmGroup();
       return this.connectionPromise;
     }
 
@@ -57,6 +60,11 @@ export class NotificationService {
       this.tasksInProgress.next(data);
     });
 
+    // An automatic reconnect gets a new server connection with no groups.
+    this.hubConnection.onreconnected(() => {
+      this.joinGroups();
+    });
+
     this.connectionPromise = this.hubConnection.start();
     this.connectionPromise
       .then(() => {
@@ -74,10 +82,38 @@ export class NotificationService {
     return this.connectionPromise;
   }
 
+  /** Switches a started connection to the current Vm's group; a pending start joins it itself. */
+  private moveToVmGroup() {
+    if (
+      this.hubConnection?.state !== signalR.HubConnectionState.Connected ||
+      this.joinedVmId === this.vmId
+    ) {
+      return;
+    }
+    if (this.joinedVmId) {
+      this.hubConnection
+        .invoke('Leave', this.joinedVmId)
+        .catch(() =>
+          console.log('Could not leave the previous VM progress group'),
+        );
+    }
+    this.joinGroups();
+  }
+
   private joinGroups() {
-    if (this.vmId) {
-      this.hubConnection.invoke('Join', this.vmId);
-      console.log('Progress connection started');
+    const vmId = this.vmId;
+    this.joinedVmId = vmId;
+    if (vmId) {
+      this.hubConnection
+        .invoke('Join', vmId)
+        .then(() => console.log('Progress connection started'))
+        .catch(() => {
+          // Forget the failed join so the next call for this Vm retries it.
+          if (this.joinedVmId === vmId) {
+            this.joinedVmId = undefined;
+          }
+          console.log('Could not join the Vm progress group');
+        });
     }
   }
 

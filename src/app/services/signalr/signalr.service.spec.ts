@@ -277,16 +277,6 @@ describe('SignalRService', () => {
       ],
       ['joinVm()', ['JoinVm'], failedInvoke((s) => s.joinVm('vm-2'))],
       ['leaveVm()', ['LeaveVm'], failedInvoke((s) => s.leaveVm('vm-1'))],
-      [
-        'setActiveVirtualMachine()',
-        ['SetActiveVirtualMachine'],
-        failedInvoke((s) => s.setActiveVirtualMachine('vm-1')),
-      ],
-      [
-        'unsetActiveVirtualMachine()',
-        ['UnsetActiveVirtualMachine'],
-        failedInvoke((s) => s.unsetActiveVirtualMachine()),
-      ],
     ])(
       'lets a failed hub promise in %s escape unhandled',
       async (_method, invokes, arm, escapes = 1) => {
@@ -512,6 +502,74 @@ describe('SignalRService', () => {
         'UnsetActiveVirtualMachine',
       );
     });
+  });
+
+  describe('active Vm while the hub is down', () => {
+    /**
+     * Verifies: focus/blur calls made while the hub is reconnecting are skipped instead of rejecting (an unhandled "Cannot send data if the connection is not in the 'Connected' State"), and the latest choice is re-sent once the hub reconnects.
+     * Interacts with: FakeHubConnection.state, invoke and its reconnected callbacks.
+     * Data: hub Reconnecting; set 'vm-2' then unset then set 'vm-3'; then reconnected.
+     */
+    it('skips the call while reconnecting and re-sends the latest active Vm afterwards', async () => {
+      const { service, connection } = await connected();
+      connection.state = signalR.HubConnectionState.Reconnecting;
+
+      service.setActiveVirtualMachine('vm-2');
+      service.unsetActiveVirtualMachine();
+      service.setActiveVirtualMachine('vm-3');
+      await flush();
+
+      expect(connection.invoke).not.toHaveBeenCalledWith(
+        'SetActiveVirtualMachine',
+        expect.anything(),
+      );
+      expect(connection.invoke).not.toHaveBeenCalledWith(
+        'UnsetActiveVirtualMachine',
+      );
+
+      connection.state = signalR.HubConnectionState.Connected;
+      connection.reconnectedCallbacks.forEach((cb) => cb());
+      await flush();
+
+      expect(connection.invoke).toHaveBeenCalledWith(
+        'SetActiveVirtualMachine',
+        'vm-3',
+      );
+    });
+
+    /**
+     * Verifies: a rejected Set/UnsetActiveVirtualMachine is logged rather than left as an unhandled rejection.
+     * Interacts with: FakeHubConnection.invoke rejecting; console.log spy; captureUnhandledRejections.
+     * Data: active Vm 'vm-1'.
+     */
+    it.each<[string, string, (s: SignalRService) => void]>([
+      [
+        'setActiveVirtualMachine()',
+        'SetActiveVirtualMachine',
+        (s) => s.setActiveVirtualMachine('vm-1'),
+      ],
+      [
+        'unsetActiveVirtualMachine()',
+        'UnsetActiveVirtualMachine',
+        (s) => s.unsetActiveVirtualMachine(),
+      ],
+    ])(
+      'logs a rejected %s instead of leaving it unhandled',
+      async (_label, method, act) => {
+        const { service, connection } = await connected();
+        const rejections = captureUnhandledRejections();
+        const log = vi
+          .spyOn(console, 'log')
+          .mockImplementation(() => undefined);
+        connection.invoke.mockRejectedValueOnce(new Error('connection closed'));
+
+        act(service);
+        await flush();
+
+        expect(log).toHaveBeenCalledWith(`${method} failed`, expect.any(Error));
+        expect(rejections).toEqual([]);
+      },
+    );
   });
 
   describe('reconnects', () => {
