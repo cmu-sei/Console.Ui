@@ -264,8 +264,10 @@ export class VsphereService {
           // The template shows the first flag that is set; an earlier
           // attempt's power or error icon would hide this failure.
           this.showPower = false;
-          this.showError = false;
           this.showPoweringOff = false;
+          // Status 0 and 401/403 have their own message or icon; any other
+          // failure (404, 500, ...) gets the error icon.
+          this.showError = this.connectErrorStatus !== 0 && !this.showLock;
         },
       );
   }

@@ -575,6 +575,23 @@ describe('VsphereService', () => {
     });
 
     /**
+     * Verifies: an API failure other than unreachable or unauthorized (here a 500) shows the error icon rather than an endless "Connecting ...".
+     * Interacts with: getVsphereVirtualMachine stub failing; service.showError and showLock.
+     * Data: HttpErrorResponse 500.
+     */
+    it('shows the error icon for a server failure', async () => {
+      const { service, api } = setup();
+      api.getVsphereVirtualMachine.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 500 })),
+      );
+
+      await service.connect('vm-1', false);
+
+      expect(service.showError).toBe(true);
+      expect(service.showLock).toBe(false);
+    });
+
+    /**
      * Verifies: an API failure is recorded on the model so the page can show it, keeping the Vm id.
      * Interacts with: getVsphereVirtualMachine stub rejecting; service.model.
      * Data: error message 'Http failure'.
