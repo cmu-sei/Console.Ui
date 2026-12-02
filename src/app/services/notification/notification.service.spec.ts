@@ -12,7 +12,6 @@ import { NotificationService } from './notification.service';
 import {
   mockHubConnectionBuilder,
   MockHubConnectionBuilderOptions,
-  rejectInvokes,
 } from '../../test-utils/fake-hub-connection';
 import {
   captureUnhandledRejections,
