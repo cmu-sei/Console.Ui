@@ -199,6 +199,7 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
 
   // The last credentials the API accepted; restored when the dialog is cancelled.
   private verifiedUploadConfig: UploadConfig | null = null;
+  private credentialAttempt = 0;
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -467,6 +468,8 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   enableFileUpload(title) {
+    // Verification results from an earlier dialog are stale from here on.
+    const attempt = ++this.credentialAttempt;
     this.vsphereService.uploadConfig.username = '';
     this.vsphereService.uploadConfig.password = '';
     this.vsphereService.uploadConfig.filepath = '';
@@ -504,6 +507,9 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
       }
       this.vsphereService.verifyCredentials(this.vmId()).subscribe(
         () => {
+          if (attempt !== this.credentialAttempt) {
+            return;
+          }
           this.uploadEnabled = true;
           this.verifiedUploadConfig = {
             ...(this.vsphereService.uploadConfig as UploadConfig),
@@ -512,6 +518,9 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
         },
         (error: HttpErrorResponse) => {
           // A ProblemDetails title carries the reason; other bodies have none.
+          if (attempt !== this.credentialAttempt) {
+            return;
+          }
           const title = problemTitle(error) ?? '';
           this.uploadEnabled = false;
           if (title.includes('credentials')) {

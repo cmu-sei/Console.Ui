@@ -19,7 +19,7 @@ import {
   screen,
 } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import {
   ComnAuthQuery,
   ComnAuthService,
@@ -1245,6 +1245,25 @@ describe('OptionsBarComponent', () => {
       expect(ctx.vsphere.uploadConfig).toEqual(CREDENTIALS);
       const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
       expect(await send.isDisabled()).toBe(false);
+    });
+
+    /**
+     * Verifies: a verification that finishes after the dialog was reopened and cancelled does not enable transfers with the blanked credentials.
+     * Interacts with: Files > Enter VM Credentials twice; VsphereService.verifyCredentials held pending; DialogService.getFileUploadInfo (credentials, then cancelled); the Send File To VM item.
+     * Data: CREDENTIALS submitted, verification pending, dialog reopened and cancelled, then verification succeeds.
+     */
+    it('ignores a verification that finishes after the dialog was cancelled', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      const pending = new Subject<undefined>();
+      ctx.vsphere.verifyCredentials = vi.fn(() => pending);
+      await enterCredentials(ctx);
+      await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+
+      pending.next(undefined);
+      pending.complete();
+
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(true);
     });
 
     /**

@@ -11,7 +11,7 @@ import {
   onTestFinished,
 } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
@@ -525,6 +525,53 @@ describe('VsphereService', () => {
 
       expect(api.getVsphereVirtualMachine).toHaveBeenLastCalledWith('vm-2');
       expect(wmks.createWMKS).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Verifies: read-only chosen while a connect waits on the Vm reply applies to the console that connect creates, not the value connect() was called with.
+     * Interacts with: real UserPermissionsService.readOnly$ over the route stub; getVsphereVirtualMachine stub returning a pending Subject; #mainCanvas added after the choice.
+     * Data: view ControlViewVms; connect('vm-1', false); ?readOnly=true while pending; reply with ticket 'ticket-1'.
+     */
+    it('applies a read-only choice made while the connect is pending', () => {
+      installFakeWmks();
+      const { service, api, setQueryParams } = setup();
+      const reply = new Subject<VsphereVirtualMachine>();
+      api.getVsphereVirtualMachine.mockReturnValue(reply);
+      void service.connect('vm-1', false);
+
+      setQueryParams({ readOnly: 'true' });
+      const canvas = addMainCanvas();
+      reply.next(vsphereVm({ ticket: 'ticket-1' }));
+
+      expect(canvas.style.pointerEvents).toBe('none');
+    });
+
+    /**
+     * Verifies: a 403 after the Vm was seen powered off shows the lock, not the power icon, and a disconnect clears the failure for the next Vm.
+     * Interacts with: getVsphereVirtualMachine stub (off Vm, then 403); service.show* flags, showLock and connectErrorStatus.
+     * Data: state 'off' reply, then HttpErrorResponse 403, then disconnect().
+     */
+    it('shows the lock over an earlier power icon and clears it on disconnect', async () => {
+      const { service, api } = setup();
+      api.getVsphereVirtualMachine.mockReturnValueOnce(
+        of(vsphereVm({ state: 'off' })),
+      );
+      await service.connect('vm-1', false);
+      expect(service.showPower).toBe(true);
+      api.getVsphereVirtualMachine.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 403 })),
+      );
+      service.disconnect();
+      await service.connect('vm-1', false);
+
+      expect(service.showPower).toBe(false);
+      expect(service.showLock).toBe(true);
+      expect(service.connectErrorStatus).toBe(403);
+
+      service.disconnect();
+
+      expect(service.showLock).toBe(false);
+      expect(service.connectErrorStatus).toBeNull();
     });
 
     /**

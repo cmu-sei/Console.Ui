@@ -84,6 +84,8 @@ export class VsphereService {
   private toolsPollSubscription: Subscription | null = null;
   private readOnlyObserver: MutationObserver | null = null;
   private readOnlyCanvas: HTMLElement | null = null;
+  // A read-only choice made while a connect is waiting on the Vm reply.
+  private requestedReadOnly: boolean | null = null;
   private pointerEvents;
   private tabIndex;
 
@@ -96,6 +98,7 @@ export class VsphereService {
     // callback is reported without ending the subscription, so one failure
     // can't stop later read-only changes from reaching the canvas.
     this.userPermissionsService.readOnly$.subscribe((readOnly) => {
+      this.requestedReadOnly = readOnly;
       this.setReadOnly(readOnly);
     });
   }
@@ -196,6 +199,8 @@ export class VsphereService {
       return;
     }
     console.log('Attempting to connect to vm');
+    // Only a choice made after this point overrides the one passed in.
+    this.requestedReadOnly = null;
 
     this.connectSubscription = this.getVm(id)
       .pipe(take(1))
@@ -237,7 +242,7 @@ export class VsphereService {
 
           if (this.model.ticket) {
             this.CreateWmks();
-            this.setReadOnly(readOnly);
+            this.setReadOnly(this.requestedReadOnly ?? readOnly);
             const state = this.wmks.getConnectionState();
             if (state === WMKS.CONST.ConnectionState.DISCONNECTED) {
               // console.log('connecting to ' + this.model.ticket);
@@ -256,6 +261,11 @@ export class VsphereService {
             error instanceof HttpErrorResponse ? error.status : null;
           this.showLock =
             this.connectErrorStatus === 401 || this.connectErrorStatus === 403;
+          // The template shows the first flag that is set; an earlier
+          // attempt's power or error icon would hide this failure.
+          this.showPower = false;
+          this.showError = false;
+          this.showPoweringOff = false;
         },
       );
   }
@@ -511,6 +521,9 @@ export class VsphereService {
     this.connectSubscription = null;
     this.toolsPollSubscription?.unsubscribe();
     this.toolsPollSubscription = null;
+    // Per-attempt state: the next Vm shouldn't inherit this one's failure.
+    this.connectErrorStatus = null;
+    this.showLock = false;
 
     if (this.wmks != null) {
       this.wmks.unregister();
