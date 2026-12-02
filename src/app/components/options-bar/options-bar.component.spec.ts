@@ -124,8 +124,8 @@ async function renderOptionsBar(
     readOnly?: boolean;
     allowReadOnlyToggle?: boolean;
     grants?: PermissionGrants;
-    model?: VsphereVirtualMachine;
-    // The VMware lookup failed: no VMware Vm, only the database Vm.
+    // null: the VMware lookup failed, so there is no VMware Vm.
+    model?: VsphereVirtualMachine | null;
     dbVm?: Vm;
     // 'dismissed': the confirm dialog closes without an answer (Esc, backdrop).
     confirmation?: boolean | 'dismissed';
@@ -210,7 +210,7 @@ async function renderOptionsBar(
 
   const rendered = await renderComponent(OptionsBarComponent, {
     inputs: {
-      vm: overrides.dbVm ? null : (overrides.model ?? model()),
+      vm: overrides.model === null ? null : (overrides.model ?? model()),
       ...(overrides.dbVm ? { dbVm: overrides.dbVm } : {}),
       vmId: 'vm-1',
       readOnly: overrides.readOnly ?? false,
@@ -340,10 +340,11 @@ describe('OptionsBarComponent', () => {
     /**
      * Verifies: when VMware can't find the Vm the bar still names it from the database Vm, and does not claim a Read Only console that never loaded.
      * Interacts with: the dbVm and vm inputs; the name label next to the gear.
-     * Data: vm null, dbVm named 'Database Name', readOnly true.
+     * Data: no VMware Vm, dbVm named 'Database Name', readOnly true.
      */
     it('names the Vm from the database when VMware has none', async () => {
       const { fixture } = await renderOptionsBar({
+        model: null,
         dbVm: { id: 'vm-1', name: 'Database Name' },
         readOnly: true,
       });
@@ -352,14 +353,30 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
-     * Verifies: with a VMware Vm the label shows the database name and the Read Only suffix.
+     * Verifies: with both Vms the database name wins and the Read Only suffix shows, since the VMware Vm loaded.
      * Interacts with: the dbVm and vm inputs; the name label.
-     * Data: VMware model 'Alpha', readOnly true, no dbVm.
+     * Data: VMware model 'Alpha', dbVm 'Database Name', readOnly true.
      */
-    it('falls back to the VMware name and shows Read Only once it loaded', async () => {
-      const { fixture } = await renderOptionsBar({ readOnly: true });
+    it('prefers the database name once VMware has loaded', async () => {
+      const { fixture } = await renderOptionsBar({
+        dbVm: { id: 'vm-1', name: 'Database Name' },
+        readOnly: true,
+      });
 
-      expect(label(fixture)).toBe('Alpha (Read Only)');
+      expect(label(fixture)).toBe('Database Name (Read Only)');
+    });
+
+    /**
+     * Verifies: a database Vm without a name falls back to the VMware name.
+     * Interacts with: the dbVm and vm inputs; the name label.
+     * Data: VMware model 'Alpha', dbVm with an empty name, interactive console.
+     */
+    it('falls back to the VMware name when the database name is empty', async () => {
+      const { fixture } = await renderOptionsBar({
+        dbVm: { id: 'vm-1', name: '' },
+      });
+
+      expect(label(fixture)).toBe('Alpha');
     });
   });
 
