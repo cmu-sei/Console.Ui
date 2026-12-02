@@ -35,6 +35,7 @@ import {
 import {
   AppSystemPermission,
   AppViewPermission,
+  Vm,
   VsphereVirtualMachine,
   VmSnapshot,
 } from '../../generated/vm-api';
@@ -144,6 +145,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   private authQuery = inject(ComnAuthQuery);
 
   readonly vm = input<VsphereVirtualMachine>(undefined);
+  /** The Vm from the database: it has the name even when VMware can't find the Vm. */
+  readonly dbVm = input<Vm>(undefined);
   readonly vmId = input<string>(undefined);
   readonly readOnly = input<boolean>(undefined);
   readonly allowReadOnlyToggle = input<boolean>(undefined);

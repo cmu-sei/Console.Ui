@@ -15,7 +15,8 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
         <mat-icon svgIcon="gear" />
       </button>
       <span class="ms-1"
-        >{{ vm()?.name }}{{ readOnly() ? ' (Read Only)' : '' }}</span
+        >{{ dbVm()?.name || vm()?.name
+        }}{{ vm() && readOnly() ? ' (Read Only)' : '' }}</span
       >
       <mat-menu #mainMenu="matMenu">
         <button mat-menu-item (click)="fullscreen()">Fullscreen</button>
