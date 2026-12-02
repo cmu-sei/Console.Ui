@@ -526,6 +526,7 @@ export class VsphereService {
     // Per-attempt state: the next Vm shouldn't inherit this one's failure.
     this.connectErrorStatus = null;
     this.showLock = false;
+    this.showError = false;
 
     if (this.wmks != null) {
       this.wmks.unregister();

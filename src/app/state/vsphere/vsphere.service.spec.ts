@@ -579,7 +579,7 @@ describe('VsphereService', () => {
      * Interacts with: getVsphereVirtualMachine stub failing; service.showError and showLock.
      * Data: HttpErrorResponse 500.
      */
-    it('shows the error icon for a server failure', async () => {
+    it('shows the error icon for a server failure until disconnect', async () => {
       const { service, api } = setup();
       api.getVsphereVirtualMachine.mockReturnValue(
         throwError(() => new HttpErrorResponse({ status: 500 })),
@@ -589,6 +589,10 @@ describe('VsphereService', () => {
 
       expect(service.showError).toBe(true);
       expect(service.showLock).toBe(false);
+
+      service.disconnect();
+
+      expect(service.showError).toBe(false);
     });
 
     /**
