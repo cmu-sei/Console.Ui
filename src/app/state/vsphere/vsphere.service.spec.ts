@@ -335,6 +335,24 @@ describe('VsphereService', () => {
     });
 
     /**
+     * Verifies: a reconnect that replaces an already blocked canvas, with read-only still on, blocks the new canvas and puts the old one back.
+     * Interacts with: real UserPermissionsService.readOnly$ over the route stub; setReadOnly; #mainCanvas replaced.
+     * Data: view ControlViewVms; ?readOnly=true on canvas 1; canvas 1 swapped for canvas 2; setReadOnly(true) as connect() does.
+     */
+    it('blocks a replacement canvas while read-only stays on', () => {
+      const { service, setQueryParams } = setup();
+      const first = addMainCanvas();
+      setQueryParams({ readOnly: 'true' });
+      first.remove();
+      const second = addMainCanvas();
+
+      service.setReadOnly(true);
+
+      expect(second.style.pointerEvents).toBe('none');
+      expect(second.tabIndex).toBe(-1);
+    });
+
+    /**
      * Verifies: lifting read-only after the console's canvas is gone (WMKS destroy() on disconnect) is not an error, and read-only still applies to the next console's canvas.
      * Interacts with: real UserPermissionsService.readOnly$ (subscribed in the constructor) over the route stub; setReadOnly; #mainCanvas removed and re-added; rxjs unhandled-error hook.
      * Data: view ControlViewVms; ?readOnly=true on canvas 1, canvas 1 removed, read-only lifted, canvas 2 added, ?readOnly=true again.

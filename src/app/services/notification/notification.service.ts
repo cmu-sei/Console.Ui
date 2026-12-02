@@ -101,10 +101,19 @@ export class NotificationService {
   }
 
   private joinGroups() {
-    this.joinedVmId = this.vmId;
-    if (this.vmId) {
-      this.hubConnection.invoke('Join', this.vmId);
-      console.log('Progress connection started');
+    const vmId = this.vmId;
+    this.joinedVmId = vmId;
+    if (vmId) {
+      this.hubConnection
+        .invoke('Join', vmId)
+        .then(() => console.log('Progress connection started'))
+        .catch(() => {
+          // Forget the failed join so the next call for this Vm retries it.
+          if (this.joinedVmId === vmId) {
+            this.joinedVmId = undefined;
+          }
+          console.log('Could not join the Vm progress group');
+        });
     }
   }
 

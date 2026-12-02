@@ -147,6 +147,35 @@ describe('NotificationService', () => {
     });
 
     /**
+     * Verifies: a failed Join is not an unhandled rejection, and the next call for the same Vm joins again.
+     * Interacts with: FakeHubConnection.invoke rejecting once; captureUnhandledRejections.
+     * Data: Join 'vm-1' rejects with 'hub down', then connectToProgressHub('vm-1') again.
+     */
+    it('retries a failed Join on the next call for the same Vm', async () => {
+      const rejections = captureUnhandledRejections();
+      const { service, hub } = setup();
+      await service.connectToProgressHub('vm-1');
+      const connection = hub.connections[0];
+      connection.invoke.mockClear();
+      let joinFails = true;
+      connection.invoke.mockImplementation((method: string) =>
+        method === 'Join' && joinFails
+          ? Promise.reject(new Error('hub down'))
+          : Promise.resolve(),
+      );
+      await service.connectToProgressHub('vm-2');
+      await flush();
+      connection.invoke.mockClear();
+      joinFails = false;
+
+      await service.connectToProgressHub('vm-2');
+      await flush();
+
+      expect(rejections).toEqual([]);
+      expect(connection.invoke).toHaveBeenCalledWith('Join', 'vm-2');
+    });
+
+    /**
      * Verifies: no group is joined when there is no Vm id.
      * Interacts with: FakeHubConnection.invoke.
      * Data: connectToProgressHub(undefined), as OptionsBarComponent does before its vmId input is bound.
@@ -206,16 +235,6 @@ describe('NotificationService', () => {
           });
           await service.connectToProgressHub('vm-1').catch(() => undefined);
           return new Error(START_FAILED_MESSAGE);
-        },
-      ],
-      [
-        "a failed 'Join' in joinGroups()",
-        async (failure) => {
-          const { service } = setup({
-            onBuild: (c) => rejectInvokes(c, failure),
-          });
-          await service.connectToProgressHub('vm-1');
-          return failure;
         },
       ],
       [
