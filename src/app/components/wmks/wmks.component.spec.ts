@@ -1,6 +1,7 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -40,6 +41,15 @@ function vsphereVm(
 
 // The fake WMKS SDK; installed in beforeEach.
 let wmksLib: FakeWmksLib;
+
+/** The console page above WmksComponent is OnPush; this stands in for it. */
+@Component({
+  selector: 'app-on-push-host',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [WmksComponent],
+  template: '<app-wmks vmId="vm-1" [readOnly]="false" />',
+})
+class OnPushHostComponent {}
 
 async function renderWmks(
   options: { readOnly?: boolean; vm?: VsphereVirtualMachine } = {},
@@ -224,6 +234,46 @@ describe('WmksComponent', () => {
 
     expect(
       screen.getByRole('heading', { name: /^Connecting/ }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * Verifies: under an OnPush parent, as on the console page, the "not reachable" message reaches the screen, not only the component's field.
+   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect; the 5 second retry timer; an OnPush host that is never marked dirty by anything else.
+   * Data: HttpErrorResponse status 0 'Unknown Error', two retry ticks.
+   * Why: the timer sets progressMessage outside any input or event, so only the component marking itself for check repaints it.
+   */
+  it('shows the unreachable message under an OnPush parent', async () => {
+    vi.useFakeTimers();
+    const api = {
+      getVsphereVirtualMachine: vi.fn(() =>
+        throwError(
+          () =>
+            new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
+        ),
+      ),
+      getVsphereVirtualMachineToolsStatus: vi.fn(() =>
+        of(VirtualMachineToolsStatus.toolsOk),
+      ),
+      powerOffVsphereVirtualMachine: vi.fn(() => of('poweroff submitted')),
+    } satisfies ApiStub<ApiVsphereService>;
+    const { fixture } = await renderComponent(OnPushHostComponent, {
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: ApiVsphereService, useValue: api },
+        unstubbed(VmService),
+      ],
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    fixture.detectChanges();
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'The VM Console API is currently not reachable.',
+      }),
     ).toBeInTheDocument();
   });
 

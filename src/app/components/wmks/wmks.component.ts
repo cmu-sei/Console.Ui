@@ -3,6 +3,7 @@
 
 import {
   ChangeDetectionStrategy,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   HostListener,
@@ -30,6 +31,7 @@ declare var WMKS: any; // needed to check values
 })
 export class WmksComponent implements OnInit, OnDestroy {
   vmService = inject(VsphereService);
+  private readonly changeDetector = inject(ChangeDetectorRef);
 
   @Input() readOnly: boolean;
 
@@ -92,11 +94,15 @@ export class WmksComponent implements OnInit, OnDestroy {
         this.progressMessage =
           'Connecting ' + '...'.repeat(this.connectingTicks);
       }
+      // The console page above is OnPush, and this timer is the only thing that
+      // changes the message, so mark the view or the screen keeps the old one.
+      this.changeDetector.markForCheck();
       this.vmService.connect(this.vmId, this.readOnly);
       console.log('The vm state is ' + this.vmService.model.state);
     } else {
       console.log('Connected');
       this.progressMessage = 'Connecting ...';
+      this.changeDetector.markForCheck();
       let state = this.vmService.wmks.getConnectionState();
       console.log('state=' + state);
 
