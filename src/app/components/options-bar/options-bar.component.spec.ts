@@ -210,7 +210,7 @@ async function renderOptionsBar(
 
   const rendered = await renderComponent(OptionsBarComponent, {
     inputs: {
-      vm: overrides.model === null ? null : (overrides.model ?? model()),
+      vm: overrides.model === undefined ? model() : overrides.model,
       ...(overrides.dbVm ? { dbVm: overrides.dbVm } : {}),
       vmId: 'vm-1',
       readOnly: overrides.readOnly ?? false,
