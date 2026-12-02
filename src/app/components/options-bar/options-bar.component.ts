@@ -98,9 +98,25 @@ const TOOLBAR_COPY_TOOLS_NOTE: Partial<
     VSPHERE_TOOLBAR_COPY_TOOLS_STOPPED_NOTE,
 };
 
+/** The WMKS client calls this component makes; the WMKS SDK ships no types. */
+interface WmksConsole {
+  isFullScreen(): boolean;
+  canFullScreen(): boolean;
+  enterFullScreen(): void;
+  sendInputString(text: string): void;
+}
+
+/** The VM credentials the console sends with file transfers. */
+interface UploadConfig {
+  username: string;
+  password: string;
+  filepath: string;
+}
+
 /** The ProblemDetails title of an API error, if its body is one. */
 function problemTitle(error: HttpErrorResponse): string | undefined {
-  const title = error.error?.title;
+  const body = error.error as { title?: unknown } | null | undefined;
+  const title = body?.title;
   return typeof title === 'string' ? title : undefined;
 }
 
@@ -182,8 +198,7 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   readonly toolbarPasteTooltip = VSPHERE_TOOLBAR_PASTE_TOOLTIP;
 
   // The last credentials the API accepted; restored when the dialog is cancelled.
-  private verifiedUploadConfig: typeof this.vsphereService.uploadConfig | null =
-    null;
+  private verifiedUploadConfig: UploadConfig | null = null;
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -288,7 +303,7 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
   }
 
   fullscreen() {
-    const wmks = this.vsphereService.wmks;
+    const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
     if (!wmks) {
       console.log('no console to show fullscreen');
     } else if (wmks.isFullScreen()) {
@@ -490,7 +505,9 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
       this.vsphereService.verifyCredentials(this.vmId()).subscribe(
         () => {
           this.uploadEnabled = true;
-          this.verifiedUploadConfig = { ...this.vsphereService.uploadConfig };
+          this.verifiedUploadConfig = {
+            ...(this.vsphereService.uploadConfig as UploadConfig),
+          };
           this.showMessage('Credentials Verified', '');
         },
         (error: HttpErrorResponse) => {
@@ -667,7 +684,7 @@ export class OptionsBarComponent implements OnInit, DoCheck, OnDestroy {
     // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
     for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
       // Re-read each line: the console can disconnect mid-paste.
-      const wmks = this.vsphereService.wmks;
+      const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
       if (!wmks) {
         return;
       }

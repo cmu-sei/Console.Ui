@@ -355,7 +355,6 @@ describe('VsphereService', () => {
       expect(second.style.pointerEvents).toBe('none');
       expect(second.tabIndex).toBe(-1);
     });
-
   });
 
   describe('connect()', () => {
@@ -475,14 +474,14 @@ describe('VsphereService', () => {
      * Interacts with: getVsphereVirtualMachine stub returning a pending Subject; the fake WMKS SDK.
      * Data: two connect('vm-1') calls, then the reply with ticket 'ticket-1'.
      */
-    it('sends one Vm request while a connect is in flight', async () => {
+    it('sends one Vm request while a connect is in flight', () => {
       const wmks = installFakeWmks();
       const { service, api } = setup();
       const reply = new Subject<VsphereVirtualMachine>();
       api.getVsphereVirtualMachine.mockReturnValue(reply);
 
-      service.connect('vm-1', false);
-      service.connect('vm-1', false);
+      void service.connect('vm-1', false);
+      void service.connect('vm-1', false);
       reply.next(vsphereVm({ ticket: 'ticket-1' }));
 
       expect(api.getVsphereVirtualMachine).toHaveBeenCalledOnce();
@@ -494,16 +493,16 @@ describe('VsphereService', () => {
      * Interacts with: getVsphereVirtualMachine stub returning pending Subjects; disconnect(); the fake WMKS SDK.
      * Data: connect('vm-1') pending; disconnect(); connect('vm-2'); the 'vm-1' reply arrives with a ticket.
      */
-    it('drops a pending connect on disconnect', async () => {
+    it('drops a pending connect on disconnect', () => {
       const wmks = installFakeWmks();
       const { service, api } = setup();
       const first = new Subject<VsphereVirtualMachine>();
       api.getVsphereVirtualMachine.mockReturnValueOnce(first);
       api.getVsphereVirtualMachine.mockReturnValueOnce(new Subject());
 
-      service.connect('vm-1', false);
+      void service.connect('vm-1', false);
       service.disconnect();
-      service.connect('vm-2', false);
+      void service.connect('vm-2', false);
       first.next(vsphereVm({ ticket: 'ticket-1' }));
 
       expect(api.getVsphereVirtualMachine).toHaveBeenLastCalledWith('vm-2');

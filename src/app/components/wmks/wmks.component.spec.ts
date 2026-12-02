@@ -212,7 +212,9 @@ describe('WmksComponent', () => {
     fixture.detectChanges();
 
     expect(
-      screen.getByRole('heading', { name: 'The VM Console API is currently not reachable.' }),
+      screen.getByRole('heading', {
+        name: 'The VM Console API is currently not reachable.',
+      }),
     ).toBeInTheDocument();
 
     api.getVsphereVirtualMachine.mockReturnValue(of(vsphereVm()));
@@ -220,7 +222,9 @@ describe('WmksComponent', () => {
     await vi.advanceTimersByTimeAsync(5000);
     fixture.detectChanges();
 
-    expect(screen.getByRole('heading', { name: /^Connecting/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /^Connecting/ }),
+    ).toBeInTheDocument();
   });
 
   /**
@@ -228,20 +232,25 @@ describe('WmksComponent', () => {
    * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect error callback (showLock); the rendered mat-icon (read from the DOM, as below).
    * Data: HttpErrorResponse with the status under test.
    */
-  it.each([401, 403])('shows the lock icon when the API answers %i', async (status) => {
-    const { fixture, container, api, vsphere } = await renderWmks();
-    api.getVsphereVirtualMachine.mockReturnValue(
-      throwError(() => new HttpErrorResponse({ status, statusText: 'Denied' })),
-    );
+  it.each([401, 403])(
+    'shows the lock icon when the API answers %i',
+    async (status) => {
+      const { fixture, container, api, vsphere } = await renderWmks();
+      api.getVsphereVirtualMachine.mockReturnValue(
+        throwError(
+          () => new HttpErrorResponse({ status, statusText: 'Denied' }),
+        ),
+      );
 
-    vsphere.connect('vm-1', false);
-    fixture.detectChanges();
+      void vsphere.connect('vm-1', false);
+      fixture.detectChanges();
 
-    expect(container.querySelector('mat-icon')).toHaveAttribute(
-      'data-mat-icon-name',
-      'ic_lock_outline_black_48px',
-    );
-  });
+      expect(container.querySelector('mat-icon')).toHaveAttribute(
+        'data-mat-icon-name',
+        'ic_lock_outline_black_48px',
+      );
+    },
+  );
 
   /**
    * Verifies: the "Connecting" message animates within a fixed length instead of growing by '...' every attempt.
@@ -256,7 +265,9 @@ describe('WmksComponent', () => {
     await vi.advanceTimersByTimeAsync(50000);
     fixture.detectChanges();
 
-    expect(screen.getByRole('heading', { name: /^Connecting \.{3,9}$/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /^Connecting \.{3,9}$/ }),
+    ).toBeInTheDocument();
   });
 
   /**

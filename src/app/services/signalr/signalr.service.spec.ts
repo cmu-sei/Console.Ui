@@ -277,9 +277,11 @@ describe('SignalRService', () => {
       ],
       ['joinVm()', ['JoinVm'], failedInvoke((s) => s.joinVm('vm-2'))],
       ['leaveVm()', ['LeaveVm'], failedInvoke((s) => s.leaveVm('vm-1'))],
-    ])('lets a failed hub promise in %s escape unhandled', async (_method, invokes, arm, escapes = 1) => {
-      const rejections = captureUnhandledRejections();
-      const failure = new Error('hub down');
+    ])(
+      'lets a failed hub promise in %s escape unhandled',
+      async (_method, invokes, arm, escapes = 1) => {
+        const rejections = captureUnhandledRejections();
+        const failure = new Error('hub down');
 
         const invoked = await arm(failure);
         await flush();
@@ -517,14 +519,22 @@ describe('SignalRService', () => {
       service.setActiveVirtualMachine('vm-3');
       await flush();
 
-      expect(connection.invoke).not.toHaveBeenCalledWith('SetActiveVirtualMachine', expect.anything());
-      expect(connection.invoke).not.toHaveBeenCalledWith('UnsetActiveVirtualMachine');
+      expect(connection.invoke).not.toHaveBeenCalledWith(
+        'SetActiveVirtualMachine',
+        expect.anything(),
+      );
+      expect(connection.invoke).not.toHaveBeenCalledWith(
+        'UnsetActiveVirtualMachine',
+      );
 
       connection.state = signalR.HubConnectionState.Connected;
       connection.reconnectedCallbacks.forEach((cb) => cb());
       await flush();
 
-      expect(connection.invoke).toHaveBeenCalledWith('SetActiveVirtualMachine', 'vm-3');
+      expect(connection.invoke).toHaveBeenCalledWith(
+        'SetActiveVirtualMachine',
+        'vm-3',
+      );
     });
 
     /**
@@ -533,20 +543,33 @@ describe('SignalRService', () => {
      * Data: active Vm 'vm-1'.
      */
     it.each<[string, string, (s: SignalRService) => void]>([
-      ['setActiveVirtualMachine()', 'SetActiveVirtualMachine', (s) => s.setActiveVirtualMachine('vm-1')],
-      ['unsetActiveVirtualMachine()', 'UnsetActiveVirtualMachine', (s) => s.unsetActiveVirtualMachine()],
-    ])('logs a rejected %s instead of leaving it unhandled', async (_label, method, act) => {
-      const { service, connection } = await connected();
-      const rejections = captureUnhandledRejections();
-      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      connection.invoke.mockRejectedValueOnce(new Error('connection closed'));
+      [
+        'setActiveVirtualMachine()',
+        'SetActiveVirtualMachine',
+        (s) => s.setActiveVirtualMachine('vm-1'),
+      ],
+      [
+        'unsetActiveVirtualMachine()',
+        'UnsetActiveVirtualMachine',
+        (s) => s.unsetActiveVirtualMachine(),
+      ],
+    ])(
+      'logs a rejected %s instead of leaving it unhandled',
+      async (_label, method, act) => {
+        const { service, connection } = await connected();
+        const rejections = captureUnhandledRejections();
+        const log = vi
+          .spyOn(console, 'log')
+          .mockImplementation(() => undefined);
+        connection.invoke.mockRejectedValueOnce(new Error('connection closed'));
 
-      act(service);
-      await flush();
+        act(service);
+        await flush();
 
-      expect(log).toHaveBeenCalledWith(`${method} failed`, expect.any(Error));
-      expect(rejections).toEqual([]);
-    });
+        expect(log).toHaveBeenCalledWith(`${method} failed`, expect.any(Error));
+        expect(rejections).toEqual([]);
+      },
+    );
   });
 
   describe('reconnects', () => {

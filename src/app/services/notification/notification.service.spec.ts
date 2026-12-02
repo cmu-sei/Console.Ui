@@ -136,7 +136,7 @@ describe('NotificationService', () => {
           ),
       });
       const connecting = service.connectToProgressHub('vm-1');
-      service.connectToProgressHub('vm-2');
+      void service.connectToProgressHub('vm-2');
 
       hub.connections[0].state = signalR.HubConnectionState.Connected;
       started();

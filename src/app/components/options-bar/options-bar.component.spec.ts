@@ -987,7 +987,10 @@ describe('OptionsBarComponent', () => {
     const renamed = () =>
       model({
         networkCards: {
-          availableNetworks: { allowed: 'Allowed Network', fresh: 'Fresh Network' },
+          availableNetworks: {
+            allowed: 'Allowed Network',
+            fresh: 'Fresh Network',
+          },
           currentNetworks: { adapter1: 'fresh' },
           readOnlyNetworks: [],
         },
@@ -1000,19 +1003,21 @@ describe('OptionsBarComponent', () => {
      */
     it('lists the networks of a replaced Vm model', async () => {
       const { fixture, vsphere } = await renderOptionsBar();
-      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
-        '✔ Allowed Network',
-        'Other Network',
-      ]);
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Allowed Network', 'Other Network']);
       await (await openMainMenu(fixture)).close();
 
       vsphere.model = renamed();
       fixture.detectChanges();
 
-      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
-        '✔ Fresh Network',
-        'Allowed Network',
-      ]);
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Fresh Network', 'Allowed Network']);
     });
 
     /**
@@ -1024,9 +1029,9 @@ describe('OptionsBarComponent', () => {
       const { fixture } = await renderOptionsBar();
       await openSubmenu(fixture, 'Network Cards', 'adapter1');
       const adapter = () =>
-        Array.from(document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item')).find(
-          (el) => el.textContent?.trim() === 'adapter1',
-        );
+        Array.from(
+          document.querySelectorAll<HTMLElement>('.mat-mdc-menu-item'),
+        ).find((el) => el.textContent?.trim() === 'adapter1');
       const before = adapter();
       expect(before).toBeTruthy();
 
@@ -1052,10 +1057,11 @@ describe('OptionsBarComponent', () => {
 
       await clickMenu(fixture, 'Files', 'Mount ISO');
 
-      expect(await itemTexts(await openSubmenu(fixture, 'Network Cards', 'adapter1'))).toEqual([
-        '✔ Fresh Network',
-        'Allowed Network',
-      ]);
+      expect(
+        await itemTexts(
+          await openSubmenu(fixture, 'Network Cards', 'adapter1'),
+        ),
+      ).toEqual(['✔ Fresh Network', 'Allowed Network']);
     });
   });
 
@@ -1251,7 +1257,11 @@ describe('OptionsBarComponent', () => {
       await enterCredentials(ctx);
       ctx.vsphere.verifyCredentials = vi.fn(() =>
         throwError(
-          () => new HttpErrorResponse({ status: 400, error: { title: 'Invalid credentials' } }),
+          () =>
+            new HttpErrorResponse({
+              status: 400,
+              error: { title: 'Invalid credentials' },
+            }),
         ),
       );
 
@@ -1317,25 +1327,32 @@ describe('OptionsBarComponent', () => {
     it.each<[string, unknown]>([
       ['no body', null],
       ['an HTML body', '<html>Bad Gateway</html>'],
-    ])('re-prompts when the credential check fails with %s', async (_body, error) => {
-      const errors = captureUnhandledRxErrors();
-      const ctx = await renderOptionsBar({ grants: fileGrants });
-      ctx.vsphere.verifyCredentials = vi.fn(() =>
-        throwError(() => new HttpErrorResponse({ status: 401, error })),
-      );
-      // Cancel the re-prompt.
-      ctx.dialogs.getFileUploadInfo.mockReturnValue(of(undefined));
+    ])(
+      're-prompts when the credential check fails with %s',
+      async (_body, error) => {
+        const errors = captureUnhandledRxErrors();
+        const ctx = await renderOptionsBar({ grants: fileGrants });
+        ctx.vsphere.verifyCredentials = vi.fn(() =>
+          throwError(() => new HttpErrorResponse({ status: 401, error })),
+        );
+        // Cancel the re-prompt.
+        ctx.dialogs.getFileUploadInfo.mockReturnValue(of(undefined));
 
-      await enterCredentials(ctx);
-      await flush();
+        await enterCredentials(ctx);
+        await flush();
 
-      expect(errors).toEqual([]);
-      expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
-        'Unhandled error. Please try again.',
-      );
-      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
-      expect(await send.isDisabled()).toBe(true);
-    });
+        expect(errors).toEqual([]);
+        expect(ctx.dialogs.getFileUploadInfo).toHaveBeenLastCalledWith(
+          'Unhandled error. Please try again.',
+        );
+        const send = await findMenuItem(
+          ctx.fixture,
+          'Files',
+          'Send File To VM',
+        );
+        expect(await send.isDisabled()).toBe(true);
+      },
+    );
 
     /**
      * Verifies: Send File To VM opens the hidden file picker once credentials have been verified.
@@ -1418,9 +1435,10 @@ describe('OptionsBarComponent', () => {
     ])('reports a failed upload with %s', async (_body, failure, message) => {
       const errors = captureUnhandledRxErrors();
       const user = userEvent.setup();
-      const { fixture, vsphere, confirm, progress, component } = await renderOptionsBar({
-        grants: fileGrants,
-      });
+      const { fixture, vsphere, confirm, progress, component } =
+        await renderOptionsBar({
+          grants: fileGrants,
+        });
       vsphere.sendFileToVm = vi.fn(() => throwError(() => failure));
       const input = await openFileInput(fixture);
 
@@ -1637,7 +1655,12 @@ describe('OptionsBarComponent', () => {
       await user.click(screen.getByRole('button', { name: /^Paste/ }));
 
       await vi.waitFor(() =>
-        expect(wmks.sendInputString.mock.calls).toEqual([['one'], ['\n'], ['two'], ['\n']]),
+        expect(wmks.sendInputString.mock.calls).toEqual([
+          ['one'],
+          ['\n'],
+          ['two'],
+          ['\n'],
+        ]),
       );
     });
 
@@ -1681,7 +1704,9 @@ describe('OptionsBarComponent', () => {
     it('ignores Send Text without a console client', async () => {
       const errors = captureUnhandledRxErrors();
       const { fixture, dialogs, vsphere } = await renderOptionsBar();
-      dialogs.sendText.mockReturnValue(of({ textToSend: 'hello', timeout: '50' }));
+      dialogs.sendText.mockReturnValue(
+        of({ textToSend: 'hello', timeout: '50' }),
+      );
       vsphere.wmks = null;
 
       await clickMenu(fixture, 'Keyboard', 'Text');
