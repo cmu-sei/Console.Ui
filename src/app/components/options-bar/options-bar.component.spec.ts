@@ -338,7 +338,7 @@ describe('OptionsBarComponent', () => {
     };
 
     /**
-     * Verifies: when VMware can't find the Vm the bar still names it from the database Vm, and does not claim a Read Only console that never loaded.
+     * Verifies: when VMware can't find the Vm the bar still names it, from the database Vm, instead of showing only "(Read Only)".
      * Interacts with: the dbVm and vm inputs; the name label next to the gear.
      * Data: no VMware Vm, dbVm named 'Database Name', readOnly true.
      */
@@ -349,34 +349,35 @@ describe('OptionsBarComponent', () => {
         readOnly: true,
       });
 
-      expect(label(fixture)).toBe('Database Name');
+      expect(label(fixture)).toBe('Database Name (Read Only)');
     });
 
     /**
-     * Verifies: with both Vms the database name wins and the Read Only suffix shows, since the VMware Vm loaded.
+     * Verifies: once VMware has the Vm its name is shown, not the database name.
      * Interacts with: the dbVm and vm inputs; the name label.
      * Data: VMware model 'Alpha', dbVm 'Database Name', readOnly true.
      */
-    it('prefers the database name once VMware has loaded', async () => {
+    it('keeps the VMware name when VMware has the Vm', async () => {
       const { fixture } = await renderOptionsBar({
         dbVm: { id: 'vm-1', name: 'Database Name' },
         readOnly: true,
       });
 
-      expect(label(fixture)).toBe('Database Name (Read Only)');
+      expect(label(fixture)).toBe('Alpha (Read Only)');
     });
 
     /**
-     * Verifies: a database Vm without a name falls back to the VMware name.
+     * Verifies: a VMware Vm without a name falls back to the database name.
      * Interacts with: the dbVm and vm inputs; the name label.
-     * Data: VMware model 'Alpha', dbVm with an empty name, interactive console.
+     * Data: VMware model with an empty name, dbVm 'Database Name', interactive console.
      */
-    it('falls back to the VMware name when the database name is empty', async () => {
+    it('falls back to the database name when the VMware name is empty', async () => {
       const { fixture } = await renderOptionsBar({
-        dbVm: { id: 'vm-1', name: '' },
+        model: model({ name: '' }),
+        dbVm: { id: 'vm-1', name: 'Database Name' },
       });
 
-      expect(label(fixture)).toBe('Alpha');
+      expect(label(fixture)).toBe('Database Name');
     });
   });
 
