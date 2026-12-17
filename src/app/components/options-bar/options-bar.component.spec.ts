@@ -611,7 +611,7 @@ describe('OptionsBarComponent', () => {
       const menu = await openMainMenu(fixture);
       await menu.clickItem({ text: 'Reconnect' });
       expect(vsphere.disconnect).toHaveBeenCalled();
-      expect(vsphere.connect).toHaveBeenCalledWith('vm-1', false);
+      expect(vsphere.connect).toHaveBeenCalledWith('vm-1');
     });
 
     /**

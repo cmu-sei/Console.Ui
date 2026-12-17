@@ -413,7 +413,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   connect() {
     console.log('connect requested');
-    this.vsphereService.connect(this.vmId(), this.readOnly());
+    this.vsphereService.connect(this.vmId());
   }
 
   poweron() {

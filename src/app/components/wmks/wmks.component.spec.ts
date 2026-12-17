@@ -19,6 +19,7 @@ import { VmService } from '../../state/vm/vm.service';
 import { VsphereService } from '../../state/vsphere/vsphere.service';
 import { WmksComponent } from './wmks.component';
 import { renderComponent } from '../../test-utils/render-component';
+import { flush } from '../../test-utils/unhandled-rx-errors';
 import { ApiStub } from '../../test-utils/api-stub';
 import { unstubbed } from '../../test-utils/unstubbed';
 import {
@@ -99,14 +100,98 @@ describe('WmksComponent', () => {
   });
 
   /**
-   * Verifies: with no client yet, the component connects immediately using the read-only state it was given.
+   * Verifies: with no client yet, the component connects immediately once it has a read-only state.
    * Interacts with: real VsphereService.connect (spied, calls through); the generated getVsphereVirtualMachine stub.
    * Data: vmId 'vm-1'; readOnly true.
    */
   it('connects straight away with the read-only state', async () => {
     const { connect, api } = await renderWmks({ readOnly: true });
-    expect(connect).toHaveBeenCalledWith('vm-1', true);
+    expect(connect).toHaveBeenCalledWith('vm-1');
     expect(api.getVsphereVirtualMachine).toHaveBeenCalledWith('vm-1');
+  });
+
+  describe('read-only', () => {
+    /** Stands in for the canvas WMKS renders into its container on connect. */
+    function addConsoleCanvas(container: Element): HTMLCanvasElement {
+      const canvas = document.createElement('canvas');
+      canvas.id = 'mainCanvas';
+      canvas.style.pointerEvents = 'auto';
+      canvas.tabIndex = 1;
+      container.querySelector('#wmksContainer').appendChild(canvas);
+      return canvas;
+    }
+
+    /**
+     * Verifies: a read-only console blocks pointer and keyboard input on the canvas WMKS renders, and lifting read-only gives the canvas its own settings back.
+     * Interacts with: the readOnly input; ConsoleInputLock watching #wmksContainer; a canvas added as WMKS would add it.
+     * Data: readOnly true, then false; canvas pointer-events 'auto', tabIndex 1.
+     * Why: flush() lets the MutationObserver see the new canvas.
+     */
+    it('blocks the console canvas while read-only and restores it when lifted', async () => {
+      const { fixture, container } = await renderWmks({ readOnly: true });
+      const canvas = addConsoleCanvas(container);
+      await flush();
+      expect(canvas.style.pointerEvents).toBe('none');
+      expect(canvas.tabIndex).toBe(-1);
+
+      fixture.componentRef.setInput('readOnly', false);
+      fixture.detectChanges();
+
+      expect(canvas.style.pointerEvents).toBe('auto');
+      expect(canvas.tabIndex).toBe(1);
+    });
+
+    /**
+     * Verifies: the canvas a reconnect renders is blocked too, and WMKS re-enabling it is undone.
+     * Interacts with: ConsoleInputLock's MutationObserver on #wmksContainer (child list, style, tabindex).
+     * Data: readOnly true; canvas 1 replaced by canvas 2; canvas 2's style and tabindex reset.
+     */
+    it('blocks a replacement canvas and undoes resets while read-only', async () => {
+      const { container } = await renderWmks({ readOnly: true });
+      addConsoleCanvas(container).remove();
+      const second = addConsoleCanvas(container);
+      await flush();
+
+      second.style.pointerEvents = 'auto';
+      second.tabIndex = 3;
+      await flush();
+
+      expect(second.style.pointerEvents).toBe('none');
+      expect(second.tabIndex).toBe(-1);
+    });
+
+    /**
+     * Verifies: focus can't land in a read-only console, whether it was there before read-only turned on or arrives later.
+     * Interacts with: the readOnly input; ConsoleInputLock's focusin listener; document.activeElement.
+     * Data: canvas focused while interactive; readOnly turned on; canvas focused again.
+     * Why: WMKS reads keys from whatever has focus in its container, and tabIndex -1 doesn't stop focus() calls.
+     */
+    it('keeps focus out of a read-only console', async () => {
+      const { fixture, container } = await renderWmks({ readOnly: false });
+      const canvas = addConsoleCanvas(container);
+      canvas.focus();
+      expect(document.activeElement).toBe(canvas);
+
+      fixture.componentRef.setInput('readOnly', true);
+      fixture.detectChanges();
+      expect(document.activeElement).not.toBe(canvas);
+
+      canvas.focus();
+      expect(document.activeElement).not.toBe(canvas);
+    });
+
+    /**
+     * Verifies: before the read-only state arrives, a canvas in the container is treated as read-only.
+     * Interacts with: the readOnly input left unset; ConsoleInputLock.
+     * Data: no readOnly input; canvas added.
+     */
+    it('treats the console as read-only until the state is known', async () => {
+      const { container } = await renderWmks();
+      const canvas = addConsoleCanvas(container);
+      await flush();
+
+      expect(canvas.style.pointerEvents).toBe('none');
+    });
   });
 
   /**
@@ -292,7 +377,7 @@ describe('WmksComponent', () => {
         ),
       );
 
-      void vsphere.connect('vm-1', false);
+      void vsphere.connect('vm-1');
       fixture.detectChanges();
 
       expect(container.querySelector('mat-icon')).toHaveAttribute(

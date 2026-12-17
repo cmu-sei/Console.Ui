@@ -27,7 +27,6 @@ import {
 import { VmStore } from './vsphere.store';
 import { ComnSettingsService } from '@cmusei/crucible-common';
 import { VmService } from '../vm/vm.service';
-import { UserPermissionsService } from '../../services/user-permissions/user-permissions.service';
 import { patchWmksLockKeys } from '../../shims/vmware-wmks.shim';
 
 declare var WMKS: any; // needed to check values
@@ -39,7 +38,6 @@ export class VsphereService {
   private vmStore = inject(VmStore);
   settingsService = inject(ComnSettingsService);
   private vmService = inject(VmService);
-  private userPermissionsService = inject(UserPermissionsService);
 
   public wmks: WmksConsoleClient | null = null;
   // A signal, so computed state over the model follows connect(), Mount ISO and
@@ -91,25 +89,11 @@ export class VsphereService {
   private connectSubscription: Subscription | null = null;
   // Polls VMware Tools status while the console is connected.
   private toolsPollSubscription: Subscription | null = null;
-  private readOnlyObserver: MutationObserver | null = null;
-  private readOnlyCanvas: HTMLElement | null = null;
-  // A read-only choice made while a connect is waiting on the Vm reply.
-  private requestedReadOnly: boolean | null = null;
-  private pointerEvents;
-  private tabIndex;
 
   constructor() {
     const basePath = inject(BASE_PATH);
 
     this.apiUrl = basePath;
-
-    // Applied in subscribe() rather than tap(): an error thrown from a next
-    // callback is reported without ending the subscription, so one failure
-    // can't stop later read-only changes from reaching the canvas.
-    this.userPermissionsService.readOnly$.subscribe((readOnly) => {
-      this.requestedReadOnly = readOnly;
-      this.setReadOnly(readOnly);
-    });
   }
 
   add(vm: VsphereVirtualMachine) {
@@ -200,7 +184,7 @@ export class VsphereService {
     return this.vsphereService.changeVsphereVirtualMachineNetwork(id, data);
   }
 
-  public async connect(id: string, readOnly: boolean) {
+  public async connect(id: string) {
     if (this.connectSubscription && !this.connectSubscription.closed) {
       // The console page retries every 5 seconds; a slow API must not get a
       // second request, which would create a second WMKS client.
@@ -208,8 +192,6 @@ export class VsphereService {
       return;
     }
     console.log('Attempting to connect to vm');
-    // Only a choice made after this point overrides the one passed in.
-    this.requestedReadOnly = null;
 
     this.connectSubscription = this.getVm(id)
       .pipe(take(1))
@@ -251,7 +233,6 @@ export class VsphereService {
 
           if (this.model.ticket) {
             this.CreateWmks();
-            this.setReadOnly(this.requestedReadOnly ?? readOnly);
             const state = this.wmks.getConnectionState();
             if (state === WMKS.CONST.ConnectionState.DISCONNECTED) {
               // console.log('connecting to ' + this.model.ticket);
@@ -279,70 +260,6 @@ export class VsphereService {
           this.showError = this.connectErrorStatus !== 0 && !this.showLock;
         },
       );
-  }
-
-  public setReadOnly(value: boolean) {
-    const elem = document.getElementById('mainCanvas');
-
-    if (!value) {
-      this.releaseReadOnlyCanvas();
-      return;
-    }
-
-    // No console yet: connect() applies read-only once the canvas exists.
-    // Already read-only: re-saving would record the blocked values as the
-    // ones to restore.
-    if (!elem || elem === this.readOnlyCanvas) {
-      return;
-    }
-
-    // WMKS renders a new canvas on every connect; let go of the old one.
-    this.releaseReadOnlyCanvas();
-
-    this.pointerEvents = elem.style.pointerEvents;
-    this.tabIndex = elem.tabIndex;
-
-    elem.style.pointerEvents = 'none';
-    elem.tabIndex = -1;
-
-    // WMKS listens for keys on its container, so a canvas (or anything else
-    // in the console) that already has focus keeps sending them; drop it.
-    const consoleElem = elem.closest('#wmksContainer') ?? elem;
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && consoleElem.contains(focused)) {
-      focused.blur();
-    }
-
-    this.readOnlyCanvas = elem;
-    this.readOnlyObserver = new MutationObserver((mutations) => {
-      mutations.forEach((m) => {
-        if (
-          m.attributeName === 'style' &&
-          elem.style.pointerEvents !== 'none'
-        ) {
-          elem.style.pointerEvents = 'none';
-        } else if (m.attributeName === 'tabindex' && elem.tabIndex !== -1) {
-          elem.tabIndex = -1;
-        }
-      });
-    });
-
-    this.readOnlyObserver.observe(elem, {
-      attributes: true,
-      attributeFilter: ['style', 'tabindex'],
-    });
-  }
-
-  private releaseReadOnlyCanvas() {
-    this.readOnlyObserver?.disconnect();
-    this.readOnlyObserver = null;
-
-    const canvas = this.readOnlyCanvas;
-    this.readOnlyCanvas = null;
-    if (canvas?.isConnected) {
-      canvas.style.pointerEvents = this.pointerEvents;
-      canvas.tabIndex = this.tabIndex;
-    }
   }
 
   public CreateWmks() {
