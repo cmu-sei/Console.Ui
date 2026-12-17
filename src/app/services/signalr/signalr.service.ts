@@ -143,10 +143,8 @@ export class SignalRService {
     });
   }
 
-  // Window focus and blur call these whenever they like, including while the hub is reconnecting
-  // (say after a VM API restart), when invoke() rejects. The choice is recorded either way, and
-  // joinGroups() re-sends the active Vm once the hub is back, so a call made while it is down is
-  // skipped rather than surfacing as an unhandled error.
+  // Focus changes can come while the hub is reconnecting, when invoke() rejects; joinGroups()
+  // re-sends the recorded active Vm once it is back.
   public setActiveVirtualMachine(vmId: string) {
     this.activeVmId = vmId;
     this.startConnection().then(() =>
