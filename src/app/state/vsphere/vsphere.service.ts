@@ -4,7 +4,7 @@
  */
 
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { BehaviorSubject, interval, Observable, Subscription } from 'rxjs';
 import { filter, map, startWith, take, takeWhile, tap } from 'rxjs/operators';
 import {
@@ -41,7 +41,15 @@ export class VsphereService {
   private userPermissionsService = inject(UserPermissionsService);
 
   public wmks;
-  public model = {} as VsphereVirtualMachine;
+  // A signal, so computed state over the model follows connect(), Mount ISO and
+  // Network Cards replacing it.
+  private readonly modelState = signal<VsphereVirtualMachine>({});
+  get model(): VsphereVirtualMachine {
+    return this.modelState();
+  }
+  set model(model: VsphereVirtualMachine) {
+    this.modelState.set(model);
+  }
   public showLoading = true;
   public showPower = false;
   public showPoweringOff = false;

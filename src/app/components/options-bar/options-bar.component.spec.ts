@@ -2,6 +2,7 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { signal } from '@angular/core';
 import { ComponentFixture } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
@@ -131,8 +132,15 @@ async function renderOptionsBar(
   } = {},
 ) {
   const wmks = new FakeWmksClient();
+  // Signal-backed like the real service, so the component's computed state follows replacements.
+  const modelState = signal(overrides.model ?? model());
   const vsphere: VsphereStub = {
-    model: overrides.model ?? model(),
+    get model() {
+      return modelState();
+    },
+    set model(value: VsphereVirtualMachine) {
+      modelState.set(value);
+    },
     wmks,
     vmClipBoard: new BehaviorSubject(''),
     vmResolution: new BehaviorSubject({ width: 1280, height: 720 }),
