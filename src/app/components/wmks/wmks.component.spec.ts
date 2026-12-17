@@ -241,7 +241,7 @@ describe('WmksComponent', () => {
    * Verifies: under an OnPush parent, as on the console page, the "not reachable" message reaches the screen, not only the component's field.
    * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect; the 5 second retry timer; an OnPush host that is never marked dirty by anything else.
    * Data: HttpErrorResponse status 0 'Unknown Error', two retry ticks.
-   * Why: the timer sets progressMessage outside any input or event, so only the component marking itself for check repaints it.
+   * Why: the timer sets progressMessage outside any input or event, so the template must read it as a signal to repaint under OnPush.
    */
   it('shows the unreachable message under an OnPush parent', async () => {
     vi.useFakeTimers();

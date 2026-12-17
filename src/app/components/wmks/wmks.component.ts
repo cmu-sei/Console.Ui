@@ -3,7 +3,6 @@
 
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef,
   Component,
   ElementRef,
   HostListener,
@@ -12,6 +11,7 @@ import {
   OnInit,
   ViewChild,
   inject,
+  signal,
 } from '@angular/core';
 import { interval, Subscription } from 'rxjs';
 import { repeat, startWith, takeUntil, takeWhile } from 'rxjs/operators';
@@ -31,7 +31,6 @@ declare var WMKS: any; // needed to check values
 })
 export class WmksComponent implements OnInit, OnDestroy {
   vmService = inject(VsphereService);
-  private readonly changeDetector = inject(ChangeDetectorRef);
 
   @Input() readOnly: boolean;
 
@@ -48,7 +47,7 @@ export class WmksComponent implements OnInit, OnDestroy {
 
   @ViewChild('wmksContainer') wmksContainer: ElementRef;
 
-  public progressMessage = 'Connecting ...';
+  readonly progressMessage = signal('Connecting ...');
   private connectingTicks = 0;
   public showWmks = true;
 
@@ -88,21 +87,21 @@ export class WmksComponent implements OnInit, OnDestroy {
     if (!this.vmService.wmks) {
       // The message reflects the previous attempt; connect() is asynchronous.
       if (this.vmService.connectErrorStatus === 0) {
-        this.progressMessage = 'The VM Console API is currently not reachable.';
+        this.progressMessage.set(
+          'The VM Console API is currently not reachable.',
+        );
       } else {
         this.connectingTicks = (this.connectingTicks % 3) + 1;
-        this.progressMessage =
-          'Connecting ' + '...'.repeat(this.connectingTicks);
+        this.progressMessage.set(
+          'Connecting ' + '...'.repeat(this.connectingTicks),
+        );
       }
-      // The console page above is OnPush, and this timer is the only thing that
-      // changes the message, so mark the view or the screen keeps the old one.
-      this.changeDetector.markForCheck();
       this.vmService.connect(this.vmId, this.readOnly);
       console.log('The vm state is ' + this.vmService.model.state);
     } else {
       console.log('Connected');
-      this.progressMessage = 'Connecting ...';
-      this.changeDetector.markForCheck();
+      this.connectingTicks = 0;
+      this.progressMessage.set('Connecting ...');
       let state = this.vmService.wmks.getConnectionState();
       console.log('state=' + state);
 
