@@ -28,6 +28,7 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
           [readOnly]="readOnly()"
           [allowReadOnlyToggle]="allowReadOnlyToggle()"
           [vm]="vsphereVm$ | async"
+          [dbVm]="virtualMachine.value"
           [vmId]="vmId"
         />
         <app-wmks [readOnly]="readOnly()" [vmId]="vmId" />

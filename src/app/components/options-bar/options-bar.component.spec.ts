@@ -30,6 +30,7 @@ import {
   AppSystemPermission,
   AppTeamPermission,
   AppViewPermission,
+  Vm,
   VsphereVirtualMachine,
 } from '../../generated/vm-api';
 import { VirtualMachineToolsStatus } from '../../models/vm/vm-model';
@@ -123,7 +124,9 @@ async function renderOptionsBar(
     readOnly?: boolean;
     allowReadOnlyToggle?: boolean;
     grants?: PermissionGrants;
-    model?: VsphereVirtualMachine;
+    // null: the VMware lookup failed, so there is no VMware Vm.
+    model?: VsphereVirtualMachine | null;
+    dbVm?: Vm;
     // 'dismissed': the confirm dialog closes without an answer (Esc, backdrop).
     confirmation?: boolean | 'dismissed';
     // Replaces the inert connectToProgressHub stub.
@@ -207,7 +210,9 @@ async function renderOptionsBar(
 
   const rendered = await renderComponent(OptionsBarComponent, {
     inputs: {
-      vm: overrides.model ?? model(),
+      vm: overrides.model === undefined ? model() : overrides.model,
+      // The VM API copies the database Vm's name onto the VMware Vm, so they match.
+      dbVm: overrides.dbVm ?? { id: 'vm-1', name: 'Alpha' },
       vmId: 'vm-1',
       readOnly: overrides.readOnly ?? false,
       allowReadOnlyToggle: overrides.allowReadOnlyToggle ?? false,
@@ -327,6 +332,41 @@ describe('OptionsBarComponent', () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
   });
 
+  describe('name label', () => {
+    const label = (fixture: ComponentFixture<OptionsBarComponent>) => {
+      const host = fixture.nativeElement as HTMLElement;
+      return host.querySelector('span.ms-1')?.textContent?.trim();
+    };
+
+    /**
+     * Verifies: the label is the database Vm's name, with " (Read Only)" only when read-only.
+     * Interacts with: the dbVm and readOnly inputs; the name label next to the gear.
+     * Data: dbVm 'Alpha'; the readOnly value under test.
+     */
+    it.each<[boolean, string]>([
+      [true, 'Alpha (Read Only)'],
+      [false, 'Alpha'],
+    ])('names the Vm from dbVm when readOnly is %s', async (readOnly, text) => {
+      const { fixture } = await renderOptionsBar({ readOnly });
+
+      expect(label(fixture)).toBe(text);
+    });
+
+    /**
+     * Verifies: when the vSphere lookup fails the bar keeps the Vm's name instead of showing only "(Read Only)".
+     * Interacts with: the dbVm and vm inputs; the name label.
+     * Data: no VMware Vm, dbVm 'Alpha', readOnly true.
+     */
+    it('keeps the name when the vSphere lookup fails', async () => {
+      const { fixture } = await renderOptionsBar({
+        model: null,
+        readOnly: true,
+      });
+
+      expect(label(fixture)).toBe('Alpha (Read Only)');
+    });
+  });
+
   describe('read-only toggle gate', () => {
     /**
      * Verifies: the Read Only switch is withheld when the page does not allow toggling.
@@ -373,19 +413,6 @@ describe('OptionsBarComponent', () => {
       expect(fixture.debugElement.injector.get(Router).url).toBe(
         '/?readOnly=false',
       );
-    });
-
-    /**
-     * Verifies: the Vm name is labelled "(Read Only)" exactly when read-only.
-     * Interacts with: the readOnly input; the rendered Vm name.
-     * Data: Vm 'Alpha'; the readOnly value under test.
-     */
-    it.each<[boolean, string]>([
-      [true, 'Alpha (Read Only)'],
-      [false, 'Alpha'],
-    ])('labels the Vm when readOnly is %s as %j', async (readOnly, label) => {
-      await renderOptionsBar({ readOnly });
-      expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     });
   });
 

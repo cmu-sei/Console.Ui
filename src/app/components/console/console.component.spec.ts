@@ -27,6 +27,7 @@ class OptionsBarStubComponent {
   readonly readOnly = input<boolean>(undefined);
   readonly allowReadOnlyToggle = input<boolean>(undefined);
   readonly vm = input<VsphereVirtualMachine>(undefined);
+  readonly dbVm = input<Vm>(undefined);
   readonly vmId = input<string>(undefined);
 }
 
@@ -114,6 +115,8 @@ describe('ConsoleComponent', () => {
       expect(bar?.readOnly()).toBe(readOnly);
       expect(bar?.allowReadOnlyToggle()).toBe(allowReadOnlyToggle);
       expect(bar?.vmId()).toBe('vm-1');
+      // the database Vm names the bar even when VMware has no such Vm
+      expect(bar?.dbVm()?.id).toBe('vm-1');
       expect(child(WmksStubComponent)?.readOnly()).toBe(readOnly);
       expect(child(WmksStubComponent)?.vmId()).toBe('vm-1');
       expect(child(ProxmoxConsoleStubComponent)).toBeUndefined();
