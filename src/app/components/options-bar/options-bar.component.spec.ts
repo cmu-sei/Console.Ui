@@ -211,7 +211,8 @@ async function renderOptionsBar(
   const rendered = await renderComponent(OptionsBarComponent, {
     inputs: {
       vm: overrides.model === undefined ? model() : overrides.model,
-      ...(overrides.dbVm ? { dbVm: overrides.dbVm } : {}),
+      // The VM API copies the database Vm's name onto the VMware Vm, so they match.
+      dbVm: overrides.dbVm ?? { id: 'vm-1', name: 'Alpha' },
       vmId: 'vm-1',
       readOnly: overrides.readOnly ?? false,
       allowReadOnlyToggle: overrides.allowReadOnlyToggle ?? false,
@@ -338,46 +339,31 @@ describe('OptionsBarComponent', () => {
     };
 
     /**
-     * Verifies: when VMware can't find the Vm the bar still names it, from the database Vm, instead of showing only "(Read Only)".
-     * Interacts with: the dbVm and vm inputs; the name label next to the gear.
-     * Data: no VMware Vm, dbVm named 'Database Name', readOnly true.
+     * Verifies: the label is the database Vm's name, with " (Read Only)" only when read-only.
+     * Interacts with: the dbVm and readOnly inputs; the name label next to the gear.
+     * Data: dbVm 'Alpha'; the readOnly value under test.
      */
-    it('names the Vm from the database when VMware has none', async () => {
-      const { fixture } = await renderOptionsBar({
-        model: null,
-        dbVm: { id: 'vm-1', name: 'Database Name' },
-        readOnly: true,
-      });
+    it.each<[boolean, string]>([
+      [true, 'Alpha (Read Only)'],
+      [false, 'Alpha'],
+    ])('names the Vm from dbVm when readOnly is %s', async (readOnly, text) => {
+      const { fixture } = await renderOptionsBar({ readOnly });
 
-      expect(label(fixture)).toBe('Database Name (Read Only)');
+      expect(label(fixture)).toBe(text);
     });
 
     /**
-     * Verifies: once VMware has the Vm its name is shown, not the database name.
+     * Verifies: when the vSphere lookup fails the bar keeps the Vm's name instead of showing only "(Read Only)".
      * Interacts with: the dbVm and vm inputs; the name label.
-     * Data: VMware model 'Alpha', dbVm 'Database Name', readOnly true.
+     * Data: no VMware Vm, dbVm 'Alpha', readOnly true.
      */
-    it('keeps the VMware name when VMware has the Vm', async () => {
+    it('keeps the name when the vSphere lookup fails', async () => {
       const { fixture } = await renderOptionsBar({
-        dbVm: { id: 'vm-1', name: 'Database Name' },
+        model: null,
         readOnly: true,
       });
 
       expect(label(fixture)).toBe('Alpha (Read Only)');
-    });
-
-    /**
-     * Verifies: a VMware Vm without a name falls back to the database name.
-     * Interacts with: the dbVm and vm inputs; the name label.
-     * Data: VMware model with an empty name, dbVm 'Database Name', interactive console.
-     */
-    it('falls back to the database name when the VMware name is empty', async () => {
-      const { fixture } = await renderOptionsBar({
-        model: model({ name: '' }),
-        dbVm: { id: 'vm-1', name: 'Database Name' },
-      });
-
-      expect(label(fixture)).toBe('Database Name');
     });
   });
 
@@ -427,19 +413,6 @@ describe('OptionsBarComponent', () => {
       expect(fixture.debugElement.injector.get(Router).url).toBe(
         '/?readOnly=false',
       );
-    });
-
-    /**
-     * Verifies: the Vm name is labelled "(Read Only)" exactly when read-only.
-     * Interacts with: the readOnly input; the rendered Vm name.
-     * Data: Vm 'Alpha'; the readOnly value under test.
-     */
-    it.each<[boolean, string]>([
-      [true, 'Alpha (Read Only)'],
-      [false, 'Alpha'],
-    ])('labels the Vm when readOnly is %s as %j', async (readOnly, label) => {
-      await renderOptionsBar({ readOnly });
-      expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
     });
   });
 
