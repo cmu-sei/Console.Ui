@@ -19,6 +19,7 @@ import {
   VsphereVirtualMachine,
 } from '../../generated/vm-api';
 import { IsoResult } from '../../models/vm/iso-result';
+import { UploadConfig, WmksConsoleClient } from '../../models/vm/wmks-client';
 import {
   VirtualMachineToolsStatus,
   VmResolution,
@@ -40,7 +41,7 @@ export class VsphereService {
   private vmService = inject(VmService);
   private userPermissionsService = inject(UserPermissionsService);
 
-  public wmks;
+  public wmks: WmksConsoleClient | null = null;
   // A signal, so computed state over the model follows connect(), Mount ISO and
   // Network Cards replacing it.
   private readonly modelState = signal<VsphereVirtualMachine>({});
@@ -57,7 +58,7 @@ export class VsphereService {
   public showLock = false;
   /** HTTP status of the last failed connect() Vm request; null once one succeeds. */
   public connectErrorStatus: number | null = null;
-  public uploadConfig: any = {
+  public uploadConfig: UploadConfig = {
     username: '',
     password: '',
     filepath: '',
@@ -500,10 +501,6 @@ export class VsphereService {
   public revertToSnapshot(id: string, snapshotId: string) {
     const data: RevertToVsphereVirtualMachineSnapshot = { snapshotId };
     return this.vsphereService.revertToVsphereVirtualMachineSnapshot(id, data);
-  }
-
-  public getUploadConfig(): Observable<any> {
-    return this.uploadConfig.asObservable();
   }
 
   public getIsos(id: string): Observable<IsoResult[]> {

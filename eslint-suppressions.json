@@ -114,9 +114,6 @@
   "src/app/components/options-bar/options-bar.component.spec.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 4
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
     }
   },
   "src/app/components/options-bar/options-bar.component.ts": {
@@ -147,14 +144,11 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 6
-    },
     "@typescript-eslint/no-unsafe-enum-comparison": {
       "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 18
+      "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
@@ -306,13 +300,10 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 7
+      "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -445,28 +436,28 @@
       "count": 5
     },
     "@typescript-eslint/no-explicit-any": {
-      "count": 6
+      "count": 4
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 2
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
+      "count": 3
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 12
+      "count": 6
     },
     "@typescript-eslint/no-unsafe-call": {
-      "count": 9
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-enum-comparison": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 30
+      "count": 14
     },
     "@typescript-eslint/no-unsafe-return": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/prefer-for-of": {
       "count": 1

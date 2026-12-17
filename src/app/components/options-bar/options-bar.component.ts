@@ -48,6 +48,7 @@ import { DialogService } from '../../services/dialog/dialog.service';
 import { NotificationService } from '../../services/notification/notification.service';
 import { SignalRService } from '../../services/signalr/signalr.service';
 import { VsphereService } from '../../state/vsphere/vsphere.service';
+import { UploadConfig } from '../../models/vm/wmks-client';
 import { AsyncPipe } from '@angular/common';
 import { MatIcon } from '@angular/material/icon';
 import { MatMenuTrigger, MatMenu, MatMenuItem } from '@angular/material/menu';
@@ -95,21 +96,6 @@ const TOOLBAR_COPY_TOOLS_NOTE: Partial<
   [VirtualMachineToolsStatus.toolsNotRunning]:
     VSPHERE_TOOLBAR_COPY_TOOLS_STOPPED_NOTE,
 };
-
-/** The WMKS client calls this component makes; the WMKS SDK ships no types. */
-interface WmksConsole {
-  isFullScreen(): boolean;
-  canFullScreen(): boolean;
-  enterFullScreen(): void;
-  sendInputString(text: string): void;
-}
-
-/** The VM credentials the console sends with file transfers. */
-interface UploadConfig {
-  username: string;
-  password: string;
-  filepath: string;
-}
 
 /** The ProblemDetails title of an API error, if its body is one. */
 function problemTitle(error: HttpErrorResponse): string | undefined {
@@ -287,7 +273,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   }
 
   fullscreen() {
-    const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
+    const wmks = this.vsphereService.wmks;
     if (!wmks) {
       console.log('no console to show fullscreen');
     } else if (wmks.isFullScreen()) {
@@ -495,7 +481,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
           }
           this.uploadEnabled = true;
           this.verifiedUploadConfig = {
-            ...(this.vsphereService.uploadConfig as UploadConfig),
+            ...this.vsphereService.uploadConfig,
           };
           this.showMessage('Credentials Verified', '');
         },
@@ -676,7 +662,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
     for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
       // Re-read each line: the console can disconnect mid-paste.
-      const wmks = this.vsphereService.wmks as WmksConsole | null | undefined;
+      const wmks = this.vsphereService.wmks;
       if (!wmks) {
         return;
       }

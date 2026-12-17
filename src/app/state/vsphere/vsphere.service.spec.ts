@@ -1074,16 +1074,6 @@ describe('VsphereService', () => {
       await done;
       http.verify();
     });
-
-    /**
-     * Verifies: getUploadConfig() throws because uploadConfig is a plain object, not an observable.
-     * Interacts with: VsphereService.getUploadConfig.
-     * Data: the default uploadConfig.
-     */
-    it('getUploadConfig() throws', () => {
-      const { service } = setup();
-      expect(() => service.getUploadConfig()).toThrow(TypeError);
-    });
   });
 
   /**
