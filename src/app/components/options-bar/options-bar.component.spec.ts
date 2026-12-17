@@ -1266,6 +1266,8 @@ describe('OptionsBarComponent', () => {
       ctx.vsphere.verifyCredentials = vi.fn(() => pending);
       await enterCredentials(ctx);
       await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+      // Reopening the dialog cancels the earlier check.
+      expect(pending.observed).toBe(false);
 
       pending.next(undefined);
       pending.complete();

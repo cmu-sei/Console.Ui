@@ -21,7 +21,7 @@ import {
   CrucibleDialogService,
   Theme,
 } from '@cmusei/crucible-common';
-import { Observable, of, Subject } from 'rxjs';
+import { EMPTY, Observable, of, Subject } from 'rxjs';
 import {
   catchError,
   filter,
@@ -104,6 +104,17 @@ function problemTitle(error: HttpErrorResponse): string | undefined {
   return typeof title === 'string' ? title : undefined;
 }
 
+/** The guest path with a trailing separator of its own kind; null if it has none, so isn't absolute. */
+function withTrailingSeparator(path: string): string | null {
+  if (path.endsWith('\\') || path.endsWith('/')) {
+    return path;
+  }
+  if (path.includes('\\')) {
+    return path + '\\';
+  }
+  return path.includes('/') ? path + '/' : null;
+}
+
 @Pipe({
   name: 'keys',
   standalone: true,
@@ -183,7 +194,9 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   // The last credentials the API accepted; restored when the dialog is cancelled.
   private verifiedUploadConfig: UploadConfig | null = null;
-  private credentialAttempt = 0;
+  // Each prompt replaces the last, so a verification still in flight from an
+  // earlier dialog can't overwrite a newer answer.
+  private readonly credentialPrompts = new Subject<string>();
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -245,6 +258,13 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         }
       });
     this.notificationService.connectToProgressHub(this.vmId());
+
+    this.credentialPrompts
+      .pipe(
+        switchMap((title) => this.promptForCredentials(title)),
+        takeUntil(this.destroy$),
+      )
+      .subscribe();
 
     this.inFrame = inIframe();
 
@@ -436,9 +456,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       .subscribe();
   }
 
-  enableFileUpload(title) {
-    // Verification results from an earlier dialog are stale from here on.
-    const attempt = ++this.credentialAttempt;
+  enableFileUpload(title: string) {
     this.vsphereService.uploadConfig.username = '';
     this.vsphereService.uploadConfig.password = '';
     this.vsphereService.uploadConfig.filepath = '';
@@ -452,56 +470,49 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       this.uploadEnabled = false;
       return;
     }
-    // get new credentials and upload path
-    this.dialogService.getFileUploadInfo(title).subscribe((enteredInfo) => {
-      if (!enteredInfo?.username) {
-        this.restoreVerifiedCredentials();
-        return;
-      }
-      this.vsphereService.uploadConfig.username = enteredInfo.username;
-      this.vsphereService.uploadConfig.password = enteredInfo.password;
-      this.vsphereService.uploadConfig.filepath = enteredInfo.filepath;
-      if (
-        !this.vsphereService.uploadConfig.filepath.endsWith('\\') &&
-        !this.vsphereService.uploadConfig.filepath.endsWith('/')
-      ) {
-        if (this.vsphereService.uploadConfig.filepath.includes('\\')) {
-          this.vsphereService.uploadConfig.filepath += '\\';
-        } else if (this.vsphereService.uploadConfig.filepath.includes('/')) {
-          this.vsphereService.uploadConfig.filepath += '/';
-        } else {
-          this.enableFileUpload('The file path must be an absolute path.');
-          return;
+    this.credentialPrompts.next(title);
+  }
+
+  /** Asks for VM credentials and a guest path, then has the API check them. */
+  private promptForCredentials(title: string): Observable<unknown> {
+    return this.dialogService.getFileUploadInfo(title).pipe(
+      switchMap((enteredInfo) => {
+        if (!enteredInfo?.username) {
+          this.restoreVerifiedCredentials();
+          return EMPTY;
         }
-      }
-      this.vsphereService.verifyCredentials(this.vmId()).subscribe(
-        () => {
-          if (attempt !== this.credentialAttempt) {
-            return;
-          }
-          this.uploadEnabled = true;
-          this.verifiedUploadConfig = {
-            ...this.vsphereService.uploadConfig,
-          };
-          this.showMessage('Credentials Verified', '');
-        },
-        (error: HttpErrorResponse) => {
-          // A ProblemDetails title carries the reason; other bodies have none.
-          if (attempt !== this.credentialAttempt) {
-            return;
-          }
-          const title = problemTitle(error) ?? '';
-          this.uploadEnabled = false;
-          if (title.includes('credentials')) {
-            this.enableFileUpload('Bad Credentials.  Please try again.');
-          } else if (title.includes('parameter')) {
-            this.enableFileUpload('The entered path was not valid.');
-          } else {
-            this.enableFileUpload('Unhandled error. Please try again.');
-          }
-        },
-      );
-    });
+        const filepath = withTrailingSeparator(enteredInfo.filepath ?? '');
+        if (filepath === null) {
+          this.enableFileUpload('The file path must be an absolute path.');
+          return EMPTY;
+        }
+        Object.assign(this.vsphereService.uploadConfig, {
+          username: enteredInfo.username,
+          password: enteredInfo.password,
+          filepath,
+        });
+        return this.vsphereService.verifyCredentials(this.vmId()).pipe(
+          tap(() => {
+            this.uploadEnabled = true;
+            this.verifiedUploadConfig = { ...this.vsphereService.uploadConfig };
+            this.showMessage('Credentials Verified', '');
+          }),
+          catchError((error: HttpErrorResponse) => {
+            // A ProblemDetails title carries the reason; other bodies have none.
+            const reason = problemTitle(error) ?? '';
+            this.uploadEnabled = false;
+            if (reason.includes('credentials')) {
+              this.enableFileUpload('Bad Credentials.  Please try again.');
+            } else if (reason.includes('parameter')) {
+              this.enableFileUpload('The entered path was not valid.');
+            } else {
+              this.enableFileUpload('Unhandled error. Please try again.');
+            }
+            return EMPTY;
+          }),
+        );
+      }),
+    );
   }
 
   private restoreVerifiedCredentials() {
