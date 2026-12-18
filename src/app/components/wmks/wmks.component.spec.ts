@@ -1,11 +1,12 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { screen } from '@testing-library/angular';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import {
   VsphereService as ApiVsphereService,
   VsphereVirtualMachine,
@@ -18,6 +19,7 @@ import { VmService } from '../../state/vm/vm.service';
 import { VsphereService } from '../../state/vsphere/vsphere.service';
 import { WmksComponent } from './wmks.component';
 import { renderComponent } from '../../test-utils/render-component';
+import { flush } from '../../test-utils/unhandled-rx-errors';
 import { ApiStub } from '../../test-utils/api-stub';
 import { unstubbed } from '../../test-utils/unstubbed';
 import {
@@ -40,6 +42,15 @@ function vsphereVm(
 
 // The fake WMKS SDK; installed in beforeEach.
 let wmksLib: FakeWmksLib;
+
+/** The console page above WmksComponent is OnPush; this stands in for it. */
+@Component({
+  selector: 'app-on-push-host',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [WmksComponent],
+  template: '<app-wmks vmId="vm-1" [readOnly]="false" />',
+})
+class OnPushHostComponent {}
 
 async function renderWmks(
   options: { readOnly?: boolean; vm?: VsphereVirtualMachine } = {},
@@ -89,14 +100,98 @@ describe('WmksComponent', () => {
   });
 
   /**
-   * Verifies: with no client yet, the component connects immediately using the read-only state it was given.
+   * Verifies: with no client yet, the component connects immediately once it has a read-only state.
    * Interacts with: real VsphereService.connect (spied, calls through); the generated getVsphereVirtualMachine stub.
    * Data: vmId 'vm-1'; readOnly true.
    */
   it('connects straight away with the read-only state', async () => {
     const { connect, api } = await renderWmks({ readOnly: true });
-    expect(connect).toHaveBeenCalledWith('vm-1', true);
+    expect(connect).toHaveBeenCalledWith('vm-1');
     expect(api.getVsphereVirtualMachine).toHaveBeenCalledWith('vm-1');
+  });
+
+  describe('read-only', () => {
+    /** Stands in for the canvas WMKS renders into its container on connect. */
+    function addConsoleCanvas(container: Element): HTMLCanvasElement {
+      const canvas = document.createElement('canvas');
+      canvas.id = 'mainCanvas';
+      canvas.style.pointerEvents = 'auto';
+      canvas.tabIndex = 1;
+      container.querySelector('#wmksContainer').appendChild(canvas);
+      return canvas;
+    }
+
+    /**
+     * Verifies: a read-only console blocks pointer and keyboard input on the canvas WMKS renders, and lifting read-only gives the canvas its own settings back.
+     * Interacts with: the readOnly input; ConsoleInputLock watching #wmksContainer; a canvas added as WMKS would add it.
+     * Data: readOnly true, then false; canvas pointer-events 'auto', tabIndex 1.
+     * Why: flush() lets the MutationObserver see the new canvas.
+     */
+    it('blocks the console canvas while read-only and restores it when lifted', async () => {
+      const { fixture, container } = await renderWmks({ readOnly: true });
+      const canvas = addConsoleCanvas(container);
+      await flush();
+      expect(canvas.style.pointerEvents).toBe('none');
+      expect(canvas.tabIndex).toBe(-1);
+
+      fixture.componentRef.setInput('readOnly', false);
+      fixture.detectChanges();
+
+      expect(canvas.style.pointerEvents).toBe('auto');
+      expect(canvas.tabIndex).toBe(1);
+    });
+
+    /**
+     * Verifies: the canvas a reconnect renders is blocked too, and WMKS re-enabling it is undone.
+     * Interacts with: ConsoleInputLock's MutationObserver on #wmksContainer (child list, style, tabindex).
+     * Data: readOnly true; canvas 1 replaced by canvas 2; canvas 2's style and tabindex reset.
+     */
+    it('blocks a replacement canvas and undoes resets while read-only', async () => {
+      const { container } = await renderWmks({ readOnly: true });
+      addConsoleCanvas(container).remove();
+      const second = addConsoleCanvas(container);
+      await flush();
+
+      second.style.pointerEvents = 'auto';
+      second.tabIndex = 3;
+      await flush();
+
+      expect(second.style.pointerEvents).toBe('none');
+      expect(second.tabIndex).toBe(-1);
+    });
+
+    /**
+     * Verifies: focus can't land in a read-only console, whether it was there before read-only turned on or arrives later.
+     * Interacts with: the readOnly input; ConsoleInputLock's focusin listener; document.activeElement.
+     * Data: canvas focused while interactive; readOnly turned on; canvas focused again.
+     * Why: WMKS reads keys from whatever has focus in its container, and tabIndex -1 doesn't stop focus() calls.
+     */
+    it('keeps focus out of a read-only console', async () => {
+      const { fixture, container } = await renderWmks({ readOnly: false });
+      const canvas = addConsoleCanvas(container);
+      canvas.focus();
+      expect(document.activeElement).toBe(canvas);
+
+      fixture.componentRef.setInput('readOnly', true);
+      fixture.detectChanges();
+      expect(document.activeElement).not.toBe(canvas);
+
+      canvas.focus();
+      expect(document.activeElement).not.toBe(canvas);
+    });
+
+    /**
+     * Verifies: before the read-only state arrives, a canvas in the container is treated as read-only.
+     * Interacts with: the readOnly input left unset; ConsoleInputLock.
+     * Data: no readOnly input; canvas added.
+     */
+    it('treats the console as read-only until the state is known', async () => {
+      const { container } = await renderWmks();
+      const canvas = addConsoleCanvas(container);
+      await flush();
+
+      expect(canvas.style.pointerEvents).toBe('none');
+    });
   });
 
   /**
@@ -142,6 +237,29 @@ describe('WmksComponent', () => {
   });
 
   /**
+   * Verifies: while a Vm request is still outstanding the retry timer does not start another, so a slow API yields one console client, not one per retry.
+   * Interacts with: the component's 5 second retry timer; real VsphereService.connect; getVsphereVirtualMachine stub returning a pending Subject; the fake WMKS SDK.
+   * Data: the first attempt answers at once without a ticket; the next stays outstanding for two more ticks, then answers with ticket 'ticket-1'.
+   * Why: fake timers run the 5 second retries.
+   */
+  it('does not start another connect while one is in flight', async () => {
+    vi.useFakeTimers();
+    const { api } = await renderWmks({ readOnly: false });
+    const pending: Subject<VsphereVirtualMachine>[] = [];
+    api.getVsphereVirtualMachine.mockImplementation(() => {
+      const reply = new Subject<VsphereVirtualMachine>();
+      pending.push(reply);
+      return reply;
+    });
+
+    await vi.advanceTimersByTimeAsync(15000);
+    pending.forEach((reply) => reply.next(vsphereVm({ ticket: 'ticket-1' })));
+
+    expect(pending).toHaveLength(1);
+    expect(wmksLib.createWMKS).toHaveBeenCalledOnce();
+  });
+
+  /**
    * Verifies: an existing but disconnected client is reconnected; a connected one is resized to the container instead.
    * Interacts with: the fake WMKS client's getConnectionState/updateScreen; real VsphereService.connect and vmResolution.
    * Data: first fetch returns a ticket (client created, still DISCONNECTED); the client reports CONNECTED before the third check.
@@ -171,14 +289,14 @@ describe('WmksComponent', () => {
   });
 
   /**
-   * Verifies: an unreachable API (HTTP status 0) never produces the "not reachable" message; the page keeps saying it is connecting.
-   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect error callback (model.state); the rendered progress heading.
-   * Data: HttpErrorResponse status 0 'Unknown Error'; one retry tick.
-   * Why: fake timers run the 5 second retry that re-reads model.state.
+   * Verifies: an unreachable API (HTTP status 0) says so, and the page goes back to connecting once the API answers.
+   * Interacts with: getVsphereVirtualMachine stub failing, then answering; real VsphereService.connect error callback; the rendered progress heading.
+   * Data: HttpErrorResponse status 0 'Unknown Error' for one attempt, then a running Vm without a ticket.
+   * Why: fake timers run the 5 second retry that reads the last attempt's result.
    */
-  it('never explains an unreachable API', async () => {
+  it('explains an unreachable API until it answers again', async () => {
     vi.useFakeTimers();
-    const { fixture, api, vsphere } = await renderWmks({ readOnly: false });
+    const { fixture, api } = await renderWmks({ readOnly: false });
     api.getVsphereVirtualMachine.mockReturnValue(
       throwError(
         () => new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
@@ -188,16 +306,102 @@ describe('WmksComponent', () => {
     await vi.advanceTimersByTimeAsync(5000);
     fixture.detectChanges();
 
-    expect(vsphere.model.state).toBe(
-      'Http failure response for (unknown url): 0 Unknown Error',
-    );
     expect(
-      screen.queryByRole('heading', {
+      screen.getByRole('heading', {
         name: 'The VM Console API is currently not reachable.',
       }),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
+
+    api.getVsphereVirtualMachine.mockReturnValue(of(vsphereVm()));
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    fixture.detectChanges();
+
     expect(
       screen.getByRole('heading', { name: /^Connecting/ }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * Verifies: under an OnPush parent, as on the console page, the "not reachable" message reaches the screen, not only the component's field.
+   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect; the 5 second retry timer; an OnPush host that is never marked dirty by anything else.
+   * Data: HttpErrorResponse status 0 'Unknown Error', two retry ticks.
+   * Why: the timer sets progressMessage outside any input or event, so the template must read it as a signal to repaint under OnPush.
+   */
+  it('shows the unreachable message under an OnPush parent', async () => {
+    vi.useFakeTimers();
+    const api = {
+      getVsphereVirtualMachine: vi.fn(() =>
+        throwError(
+          () =>
+            new HttpErrorResponse({ status: 0, statusText: 'Unknown Error' }),
+        ),
+      ),
+      getVsphereVirtualMachineToolsStatus: vi.fn(() =>
+        of(VirtualMachineToolsStatus.toolsOk),
+      ),
+      powerOffVsphereVirtualMachine: vi.fn(() => of('poweroff submitted')),
+    } satisfies ApiStub<ApiVsphereService>;
+    const { fixture } = await renderComponent(OnPushHostComponent, {
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: ApiVsphereService, useValue: api },
+        unstubbed(VmService),
+      ],
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    fixture.detectChanges();
+
+    expect(
+      screen.getByRole('heading', {
+        name: 'The VM Console API is currently not reachable.',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * Verifies: a user the API refuses the Vm to (401 or 403) sees the lock placeholder instead of an endless "Connecting".
+   * Interacts with: getVsphereVirtualMachine stub failing; real VsphereService.connect error callback (showLock); the rendered mat-icon (read from the DOM, as below).
+   * Data: HttpErrorResponse with the status under test.
+   */
+  it.each([401, 403])(
+    'shows the lock icon when the API answers %i',
+    async (status) => {
+      const { fixture, container, api, vsphere } = await renderWmks();
+      api.getVsphereVirtualMachine.mockReturnValue(
+        throwError(
+          () => new HttpErrorResponse({ status, statusText: 'Denied' }),
+        ),
+      );
+
+      void vsphere.connect('vm-1');
+      fixture.detectChanges();
+
+      expect(container.querySelector('mat-icon')).toHaveAttribute(
+        'data-mat-icon-name',
+        'ic_lock_outline_black_48px',
+      );
+    },
+  );
+
+  /**
+   * Verifies: the "Connecting" message animates within a fixed length instead of growing by '...' every attempt.
+   * Interacts with: the component's 5 second retry timer; the rendered progress heading.
+   * Data: a running Vm that never gets a ticket; ten retries.
+   * Why: fake timers run the 5 second retries.
+   */
+  it('keeps the connecting message a fixed length', async () => {
+    vi.useFakeTimers();
+    const { fixture } = await renderWmks({ readOnly: false });
+
+    await vi.advanceTimersByTimeAsync(50000);
+    fixture.detectChanges();
+
+    expect(
+      screen.getByRole('heading', { name: /^Connecting \.{3,9}$/ }),
     ).toBeInTheDocument();
   });
 
@@ -228,7 +432,7 @@ describe('WmksComponent', () => {
   /**
    * Verifies: the lock placeholder renders when showLock is set.
    * Interacts with: real VsphereService.showLock; the rendered mat-icon (read from the DOM, as above).
-   * Data: showLock set by the test (nothing in the app sets it to true today).
+   * Data: showLock set by the test.
    */
   it('shows the lock icon when showLock is set', async () => {
     const { fixture, container, vsphere } = await renderWmks();

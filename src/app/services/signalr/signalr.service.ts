@@ -143,17 +143,31 @@ export class SignalRService {
     });
   }
 
+  // Focus changes can come while the hub is reconnecting, when invoke() rejects; joinGroups()
+  // re-sends the recorded active Vm once it is back.
   public setActiveVirtualMachine(vmId: string) {
     this.activeVmId = vmId;
-    this.startConnection().then(() => {
-      this.hubConnection.invoke('SetActiveVirtualMachine', vmId);
-    });
+    this.startConnection().then(() =>
+      this.invokeWhenConnected('SetActiveVirtualMachine', vmId),
+    );
   }
 
   public unsetActiveVirtualMachine() {
     this.activeVmId = null;
-    this.startConnection().then(() => {
-      this.hubConnection.invoke('UnsetActiveVirtualMachine');
+    this.startConnection().then(() =>
+      this.invokeWhenConnected('UnsetActiveVirtualMachine'),
+    );
+  }
+
+  private invokeWhenConnected(
+    method: string,
+    ...args: unknown[]
+  ): Promise<void> {
+    if (this.hubConnection.state !== signalR.HubConnectionState.Connected) {
+      return Promise.resolve();
+    }
+    return this.hubConnection.invoke(method, ...args).catch((err) => {
+      console.log(`${method} failed`, err);
     });
   }
 

@@ -1,28 +1,16 @@
 // Copyright 2026 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
-import {
-  describe,
-  it,
-  expect,
-  vi,
-  beforeEach,
-  afterEach,
-  onTestFinished,
-} from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { ActivatedRoute, Params } from '@angular/router';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 import { ComnSettingsService } from '@cmusei/crucible-common';
 import {
-  AppSystemPermission,
-  AppTeamPermission,
-  AppViewPermission,
   BASE_PATH,
   VsphereService as ApiVsphereService,
   VsphereVirtualMachine,
@@ -39,16 +27,8 @@ import {
   installFakeWmks,
   WMKS_CONST,
 } from '../../test-utils/fake-wmks';
-import {
-  captureUnhandledRxErrors,
-  flush,
-} from '../../test-utils/unhandled-rx-errors';
+import { captureUnhandledRxErrors } from '../../test-utils/unhandled-rx-errors';
 import { TEST_BASE_PATH } from '../../test-utils/default-test-providers';
-import { activatedRouteStub } from '../../test-utils/activated-route';
-import {
-  PermissionGrants,
-  permissionDataProviders,
-} from '../../test-utils/mock-permission-data.service';
 import { unstubbed } from '../../test-utils/unstubbed';
 
 function vsphereVm(
@@ -63,11 +43,7 @@ function vsphereVm(
   };
 }
 
-// A Vm controller by default, so the readOnly query param decides read-only.
-function setup(
-  options: { grants?: PermissionGrants; queryParams?: Params } = {},
-) {
-  const route = activatedRouteStub(options.queryParams ?? {});
+function setup() {
   const api = {
     getVsphereVirtualMachine: vi.fn((id: string) => of(vsphereVm({ id }))),
     getVsphereVirtualMachineToolsStatus: vi.fn(() =>
@@ -101,12 +77,6 @@ function setup(
       },
       // VsphereService injects VmService but never calls it.
       unstubbed(VmService),
-      // The real UserPermissionsService decides read-only from the grants and
-      // the route's readOnly query param.
-      ...permissionDataProviders(
-        options.grants ?? { view: [AppViewPermission.ControlViewVms] },
-      ),
-      { provide: ActivatedRoute, useValue: route.route },
       { provide: BASE_PATH, useValue: TEST_BASE_PATH },
     ],
   });
@@ -116,19 +86,7 @@ function setup(
     query: TestBed.inject(VsphereQuery),
     http: TestBed.inject(HttpTestingController),
     api,
-    setQueryParams: route.setQueryParams,
   };
-}
-
-// The canvas WMKS renders into. Present only while a console is connected.
-function addMainCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.id = 'mainCanvas';
-  canvas.style.pointerEvents = 'auto';
-  canvas.tabIndex = 1;
-  document.body.appendChild(canvas);
-  onTestFinished(() => canvas.remove());
-  return canvas;
 }
 
 describe('VsphereService', () => {
@@ -194,144 +152,6 @@ describe('VsphereService', () => {
     });
   });
 
-  describe('read-only canvas', () => {
-    /**
-     * Verifies: when a Vm controller picks read-only (?readOnly=true), the WMKS canvas stops taking pointer and keyboard input.
-     * Interacts with: real UserPermissionsService.readOnly$ (subscribed in the constructor) over permissionDataProviders and the route stub; #mainCanvas.
-     * Data: view ControlViewVms; canvas starting with pointer-events 'auto' and tabIndex 1; readOnly=true pushed to the route.
-     */
-    it('blocks input on the canvas when a controller turns read-only on', () => {
-      const { setQueryParams } = setup();
-      const canvas = addMainCanvas();
-
-      setQueryParams({ readOnly: 'true' });
-
-      expect(canvas.style.pointerEvents).toBe('none');
-      expect(canvas.tabIndex).toBe(-1);
-    });
-
-    /**
-     * Verifies: a user who can see but not control the Vm gets a blocked canvas whatever the URL says.
-     * Interacts with: real UserPermissionsService gate (denied) over permissionDataProviders; #mainCanvas.
-     * Data: system ViewVms, team ViewTeamVms, view ViewViewVms (no control permission); ?readOnly=false; canvas present before the service starts.
-     */
-    it('blocks input on the canvas for a user who cannot control the Vm', () => {
-      const canvas = addMainCanvas();
-      setup({
-        grants: {
-          system: [AppSystemPermission.ViewVms],
-          team: [AppTeamPermission.ViewTeamVms],
-          view: [AppViewPermission.ViewViewVms],
-        },
-        queryParams: { readOnly: 'false' },
-      });
-
-      expect(canvas.style.pointerEvents).toBe('none');
-      expect(canvas.tabIndex).toBe(-1);
-    });
-
-    /**
-     * Verifies: a Vm controller who has not chosen read-only keeps an interactive canvas.
-     * Interacts with: real UserPermissionsService gate (allowed) over permissionDataProviders; #mainCanvas.
-     * Data: view ControlViewVms; ?readOnly=false; canvas present before the service starts.
-     */
-    it('leaves the canvas interactive for a Vm controller', () => {
-      const canvas = addMainCanvas();
-      setup({ queryParams: { readOnly: 'false' } });
-
-      expect(canvas.style.pointerEvents).toBe('auto');
-      expect(canvas.tabIndex).toBe(1);
-    });
-
-    /**
-     * Verifies: while read-only, attempts (e.g. by WMKS) to re-enable the canvas are reverted.
-     * Interacts with: the MutationObserver setReadOnly installs; #mainCanvas style and tabindex.
-     * Data: read-only canvas; style and tabindex reset to interactive values.
-     * Why: flush() lets the MutationObserver callback run.
-     */
-    it('re-blocks the canvas if something re-enables it while read-only', async () => {
-      const { setQueryParams } = setup();
-      const canvas = addMainCanvas();
-      setQueryParams({ readOnly: 'true' });
-
-      canvas.style.pointerEvents = 'auto';
-      canvas.tabIndex = 3;
-      await flush();
-
-      expect(canvas.style.pointerEvents).toBe('none');
-      expect(canvas.tabIndex).toBe(-1);
-    });
-
-    /**
-     * Verifies: leaving read-only restores the canvas's previous input settings and stops re-blocking it.
-     * Interacts with: readOnly=true then no readOnly param on the route; the MutationObserver; #mainCanvas.
-     * Data: view ControlViewVms; canvas pointer-events 'auto', tabIndex 1 before read-only.
-     */
-    it('restores the canvas when the controller turns read-only off', async () => {
-      const { setQueryParams } = setup();
-      const canvas = addMainCanvas();
-      setQueryParams({ readOnly: 'true' });
-
-      setQueryParams({});
-      expect(canvas.style.pointerEvents).toBe('auto');
-      expect(canvas.tabIndex).toBe(1);
-
-      canvas.style.pointerEvents = 'visible';
-      await flush();
-      expect(canvas.style.pointerEvents).toBe('visible');
-    });
-
-    /**
-     * Verifies: read-only changes before any console has rendered are a no-op rather than an error.
-     * Interacts with: readOnly$ via the route stub; document.getElementById('mainCanvas') returning null.
-     * Data: no canvas in the document; readOnly=true then removed.
-     */
-    it('ignores read-only changes when there is no canvas yet', () => {
-      const { setQueryParams } = setup();
-      expect(() => {
-        setQueryParams({ readOnly: 'true' });
-        setQueryParams({});
-      }).not.toThrow();
-    });
-
-    /**
-     * Verifies: an unrelated query-param change re-emits read-only, and lifting read-only afterwards leaves the canvas blocked.
-     * Interacts with: real UserPermissionsService.readOnly$ (combineLatest over queryParamMap, no distinctUntilChanged); setReadOnly; #mainCanvas.
-     * Data: view ControlViewVms; ?readOnly=true, then ?readOnly=true&theme=dark-theme (the theme toggle), then ?theme=dark-theme.
-     */
-    it('leaves the canvas blocked after a theme change re-applies read-only and it is then lifted', async () => {
-      const { service, setQueryParams } = setup();
-      const canvas = addMainCanvas();
-      const setReadOnly = vi.spyOn(service, 'setReadOnly');
-
-      setQueryParams({ readOnly: 'true' });
-      setQueryParams({ readOnly: 'true', theme: 'dark-theme' });
-      expect(setReadOnly.mock.calls).toEqual([[true], [true]]);
-
-      setQueryParams({ theme: 'dark-theme' });
-      expect(canvas.style.pointerEvents).toBe('none');
-      expect(canvas.tabIndex).toBe(-1);
-
-      canvas.style.pointerEvents = 'auto';
-      await flush();
-      expect(canvas.style.pointerEvents).toBe('none');
-    });
-
-    /**
-     * Verifies: lifting read-only after the canvas has been destroyed throws.
-     * Interacts with: setReadOnly(true) on a canvas, the canvas removed (as WMKS destroy() does), then setReadOnly(false).
-     * Data: canvas present for read-only, absent when it is lifted.
-     */
-    it('throws when read-only is lifted after the canvas is gone', () => {
-      const { service } = setup();
-      const canvas = addMainCanvas();
-      service.setReadOnly(true);
-      canvas.remove();
-
-      expect(() => service.setReadOnly(false)).toThrow(TypeError);
-    });
-  });
-
   describe('connect()', () => {
     const states: Array<
       [string, { showError: boolean; showPower: boolean; showLoading: boolean }]
@@ -355,7 +175,7 @@ describe('VsphereService', () => {
           of(vsphereVm({ state, ticket: 'ticket-1' })),
         );
 
-        await service.connect('vm-1', false);
+        await service.connect('vm-1');
 
         expect(service.showError).toBe(flags.showError);
         expect(service.showPower).toBe(flags.showPower);
@@ -377,7 +197,7 @@ describe('VsphereService', () => {
         of(vsphereVm({ ticket: 'ticket-1' })),
       );
 
-      await service.connect('vm-1', false);
+      await service.connect('vm-1');
 
       expect(wmks.createWMKS).toHaveBeenCalledWith('wmksContainer', {
         changeResolution: true,
@@ -406,7 +226,7 @@ describe('VsphereService', () => {
         of(vsphereVm({ ticket: 'ticket-1' })),
       );
 
-      await service.connect('vm-1', false);
+      await service.connect('vm-1');
 
       expect(connected.connect).not.toHaveBeenCalled();
     });
@@ -420,28 +240,99 @@ describe('VsphereService', () => {
       const wmks = installFakeWmks();
       const { service } = setup();
 
-      await service.connect('vm-1', false);
+      await service.connect('vm-1');
 
       expect(service.showLoading).toBe(true);
       expect(wmks.createWMKS).not.toHaveBeenCalled();
     });
 
     /**
-     * Verifies: connecting read-only blocks the freshly rendered canvas.
-     * Interacts with: connect(id, true); setReadOnly; #mainCanvas.
-     * Data: running Vm with a ticket; canvas present.
+     * Verifies: a second connect() while the first is still waiting on the Vm sends no second request.
+     * Interacts with: getVsphereVirtualMachine stub returning a pending Subject; the fake WMKS SDK.
+     * Data: two connect('vm-1') calls, then the reply with ticket 'ticket-1'.
      */
-    it('applies read-only to the new console', async () => {
-      installFakeWmks();
+    it('sends one Vm request while a connect is in flight', () => {
+      const wmks = installFakeWmks();
       const { service, api } = setup();
-      const canvas = addMainCanvas();
+      const reply = new Subject<VsphereVirtualMachine>();
+      api.getVsphereVirtualMachine.mockReturnValue(reply);
+
+      void service.connect('vm-1');
+      void service.connect('vm-1');
+      reply.next(vsphereVm({ ticket: 'ticket-1' }));
+
+      expect(api.getVsphereVirtualMachine).toHaveBeenCalledOnce();
+      expect(wmks.createWMKS).toHaveBeenCalledOnce();
+    });
+
+    /**
+     * Verifies: disconnect() drops a connect still waiting on the Vm, so a late reply for a console that was left creates no client and the next connect() goes out.
+     * Interacts with: getVsphereVirtualMachine stub returning pending Subjects; disconnect(); the fake WMKS SDK.
+     * Data: connect('vm-1') pending; disconnect(); connect('vm-2'); the 'vm-1' reply arrives with a ticket.
+     */
+    it('drops a pending connect on disconnect', () => {
+      const wmks = installFakeWmks();
+      const { service, api } = setup();
+      const first = new Subject<VsphereVirtualMachine>();
+      api.getVsphereVirtualMachine.mockReturnValueOnce(first);
+      api.getVsphereVirtualMachine.mockReturnValueOnce(new Subject());
+
+      void service.connect('vm-1');
+      service.disconnect();
+      void service.connect('vm-2');
+      first.next(vsphereVm({ ticket: 'ticket-1' }));
+
+      expect(api.getVsphereVirtualMachine).toHaveBeenLastCalledWith('vm-2');
+      expect(wmks.createWMKS).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Verifies: a 403 after the Vm was seen powered off shows the lock, not the power icon, and a disconnect clears the failure for the next Vm.
+     * Interacts with: getVsphereVirtualMachine stub (off Vm, then 403); service.show* flags, showLock and connectErrorStatus.
+     * Data: state 'off' reply, then HttpErrorResponse 403, then disconnect().
+     */
+    it('shows the lock over an earlier power icon and clears it on disconnect', async () => {
+      const { service, api } = setup();
+      api.getVsphereVirtualMachine.mockReturnValueOnce(
+        of(vsphereVm({ state: 'off' })),
+      );
+      await service.connect('vm-1');
+      expect(service.showPower).toBe(true);
+      api.getVsphereVirtualMachine.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 403 })),
+      );
+      service.disconnect();
+      await service.connect('vm-1');
+
+      expect(service.showPower).toBe(false);
+      expect(service.showLock).toBe(true);
+      expect(service.connectErrorStatus).toBe(403);
+
+      service.disconnect();
+
+      expect(service.showLock).toBe(false);
+      expect(service.connectErrorStatus).toBeNull();
+    });
+
+    /**
+     * Verifies: an API failure other than unreachable or unauthorized (here a 500) shows the error icon rather than an endless "Connecting ...".
+     * Interacts with: getVsphereVirtualMachine stub failing; service.showError and showLock.
+     * Data: HttpErrorResponse 500.
+     */
+    it('shows the error icon for a server failure until disconnect', async () => {
+      const { service, api } = setup();
       api.getVsphereVirtualMachine.mockReturnValue(
-        of(vsphereVm({ ticket: 'ticket-1' })),
+        throwError(() => new HttpErrorResponse({ status: 500 })),
       );
 
-      await service.connect('vm-1', true);
+      await service.connect('vm-1');
 
-      expect(canvas.style.pointerEvents).toBe('none');
+      expect(service.showError).toBe(true);
+      expect(service.showLock).toBe(false);
+
+      service.disconnect();
+
+      expect(service.showError).toBe(false);
     });
 
     /**
@@ -455,7 +346,7 @@ describe('VsphereService', () => {
         throwError(() => new Error('Http failure')),
       );
 
-      await service.connect('vm-1', false);
+      await service.connect('vm-1');
 
       expect(service.model).toMatchObject({
         id: 'vm-1',
@@ -472,7 +363,7 @@ describe('VsphereService', () => {
       ctx.api.getVsphereVirtualMachine.mockReturnValue(
         of(vsphereVm({ ticket: 'ticket-1' })),
       );
-      await ctx.service.connect('vm-1', false);
+      await ctx.service.connect('vm-1');
       return { ...ctx, client: wmks.clients[0] };
     }
 
@@ -525,6 +416,47 @@ describe('VsphereService', () => {
 
       vi.advanceTimersByTime(30000);
       expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(2);
+    });
+
+    /**
+     * Verifies: a second CONNECTED (the client reconnecting) restarts the Tools poll rather than adding another one beside it.
+     * Interacts with: the interval/takeWhile poll started on CONNECTED; getVsphereVirtualMachineToolsStatus stub.
+     * Data: Tools reports toolsNotRunning throughout; CONNECTED twice.
+     * Why: this is real timer logic, so fake timers stand in for the 10 second interval.
+     */
+    it('runs one Tools poll across repeated connects', async () => {
+      const { client, api } = await connected();
+      vi.useFakeTimers();
+      api.getVsphereVirtualMachineToolsStatus.mockReturnValue(
+        of(VirtualMachineToolsStatus.toolsNotRunning),
+      );
+
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(10000);
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(3);
+    });
+
+    /**
+     * Verifies: the Tools poll stops when the console disconnects.
+     * Interacts with: the interval/takeWhile poll started on CONNECTED; the DISCONNECTED handler; disconnect(); getVsphereVirtualMachineToolsStatus stub.
+     * Data: Tools reports toolsNotRunning throughout; CONNECTED, then DISCONNECTED, then 30 seconds.
+     * Why: this is real timer logic, so fake timers stand in for the 10 second interval.
+     */
+    it('stops polling VMware Tools after a disconnect', async () => {
+      const { client, api } = await connected();
+      vi.useFakeTimers();
+      api.getVsphereVirtualMachineToolsStatus.mockReturnValue(
+        of(VirtualMachineToolsStatus.toolsNotRunning),
+      );
+
+      client.changeState(WMKS_CONST.ConnectionState.CONNECTED);
+      client.changeState(WMKS_CONST.ConnectionState.DISCONNECTED);
+      vi.advanceTimersByTime(30000);
+
+      expect(api.getVsphereVirtualMachineToolsStatus).toHaveBeenCalledTimes(1);
     });
 
     /**
@@ -881,16 +813,6 @@ describe('VsphereService', () => {
 
       await done;
       http.verify();
-    });
-
-    /**
-     * Verifies: getUploadConfig() throws because uploadConfig is a plain object, not an observable.
-     * Interacts with: VsphereService.getUploadConfig.
-     * Data: the default uploadConfig.
-     */
-    it('getUploadConfig() throws', () => {
-      const { service } = setup();
-      expect(() => service.getUploadConfig()).toThrow(TypeError);
     });
   });
 

@@ -9,7 +9,6 @@ import {
   OnInit,
   Pipe,
   PipeTransform,
-  signal,
   inject,
   input,
 } from '@angular/core';
@@ -22,7 +21,7 @@ import {
   CrucibleDialogService,
   Theme,
 } from '@cmusei/crucible-common';
-import { Observable, of, Subject } from 'rxjs';
+import { EMPTY, Observable, of, Subject } from 'rxjs';
 import {
   catchError,
   filter,
@@ -50,6 +49,7 @@ import { DialogService } from '../../services/dialog/dialog.service';
 import { NotificationService } from '../../services/notification/notification.service';
 import { SignalRService } from '../../services/signalr/signalr.service';
 import { VsphereService } from '../../state/vsphere/vsphere.service';
+import { UploadConfig } from '../../models/vm/wmks-client';
 import { AsyncPipe } from '@angular/common';
 import { MatIcon } from '@angular/material/icon';
 import { MatMenuTrigger, MatMenu, MatMenuItem } from '@angular/material/menu';
@@ -97,6 +97,24 @@ const TOOLBAR_COPY_TOOLS_NOTE: Partial<
   [VirtualMachineToolsStatus.toolsNotRunning]:
     VSPHERE_TOOLBAR_COPY_TOOLS_STOPPED_NOTE,
 };
+
+/** The ProblemDetails title of an API error, if its body is one. */
+function problemTitle(error: HttpErrorResponse): string | undefined {
+  const body = error.error as { title?: unknown } | null | undefined;
+  const title = body?.title;
+  return typeof title === 'string' ? title : undefined;
+}
+
+/** The guest path with a trailing separator of its own kind; null if it has none, so isn't absolute. */
+function withTrailingSeparator(path: string): string | null {
+  if (path.endsWith('\\') || path.endsWith('/')) {
+    return path;
+  }
+  if (path.includes('\\')) {
+    return path + '\\';
+  }
+  return path.includes('/') ? path + '/' : null;
+}
 
 @Pipe({
   name: 'keys',
@@ -176,6 +194,12 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   readonly textTooltip = TEXT_TOOLTIP;
   readonly pasteDisabledTooltip = VSPHERE_PASTE_DISABLED_TOOLTIP;
   readonly toolbarPasteTooltip = VSPHERE_TOOLBAR_PASTE_TOOLTIP;
+
+  // The last credentials the API accepted; restored when the dialog is cancelled.
+  private verifiedUploadConfig: UploadConfig | null = null;
+  // Each prompt replaces the last, so a verification still in flight from an
+  // earlier dialog can't overwrite a newer answer. Null cancels without asking.
+  private readonly credentialPrompts = new Subject<string | null>();
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -194,11 +218,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     AppSystemPermission.RevertVms,
   );
 
-  private readonly refreshNetworks = signal(0); // remove after refactoring to signals everywhere
-
   readonly availableNetworksSorted = computed(() => {
-    this.refreshNetworks();
-
     const all = this.vsphereService.model.networkCards.availableNetworks;
     const current = this.vsphereService.model.networkCards.currentNetworks;
     const readOnlySet = new Set(
@@ -233,12 +253,23 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     this.copyTryCount = 0;
     this.showConnectedUsers = true;
 
-    this.notificationService.tasksInProgress.subscribe((data) => {
-      if (!!data && data.length > 0) {
-        this.tasksInProgress = <Array<NotificationData>>data;
-      }
-    });
+    this.notificationService.tasksInProgress
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((data) => {
+        if (!!data && data.length > 0) {
+          this.tasksInProgress = <Array<NotificationData>>data;
+        }
+      });
     this.notificationService.connectToProgressHub(this.vmId());
+
+    this.credentialPrompts
+      .pipe(
+        switchMap((title) =>
+          title === null ? EMPTY : this.promptForCredentials(title),
+        ),
+        takeUntil(this.destroy$),
+      )
+      .subscribe();
 
     this.inFrame = inIframe();
 
@@ -267,11 +298,14 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   }
 
   fullscreen() {
-    if (this.vsphereService.wmks.isFullScreen()) {
+    const wmks = this.vsphereService.wmks;
+    if (!wmks) {
+      console.log('no console to show fullscreen');
+    } else if (wmks.isFullScreen()) {
       // console.log('browser is fullscreen');
-    } else if (this.vsphereService.wmks.canFullScreen()) {
+    } else if (wmks.canFullScreen()) {
       // console.log('attempting fullscreen');
-      this.vsphereService.wmks.enterFullScreen();
+      wmks.enterFullScreen();
     } else {
       console.log('cannot do fullscreen');
     }
@@ -318,7 +352,6 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         .changeNic(this.vmId(), adapter, networkRef)
         .subscribe((model: VmModel) => {
           this.vsphereService.model = model;
-          this.refreshNetworks.update((v) => v + 1);
         });
     };
 
@@ -347,7 +380,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   cad() {
     console.log('sending CAD');
-    this.vsphereService.wmks.sendCAD();
+    this.vsphereService.wmks?.sendCAD();
   }
 
   enableCopyPaste() {
@@ -385,7 +418,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   connect() {
     console.log('connect requested');
-    this.vsphereService.connect(this.vmId(), this.readOnly());
+    this.vsphereService.connect(this.vmId());
   }
 
   poweron() {
@@ -428,7 +461,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
       .subscribe();
   }
 
-  enableFileUpload(title) {
+  enableFileUpload(title: string) {
     this.vsphereService.uploadConfig.username = '';
     this.vsphereService.uploadConfig.password = '';
     this.vsphereService.uploadConfig.filepath = '';
@@ -440,47 +473,66 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     ) {
       this.showMessage('Alert!', 'Action requires VMware Tools to be running!');
       this.uploadEnabled = false;
+      // The credentials were just cleared; a check still in flight must not
+      // verify them.
+      this.credentialPrompts.next(null);
       return;
     }
-    // get new credentials and upload path
-    this.dialogService.getFileUploadInfo(title).subscribe((enteredInfo) => {
-      if (!enteredInfo?.username) {
-        return;
-      }
-      this.vsphereService.uploadConfig.username = enteredInfo.username;
-      this.vsphereService.uploadConfig.password = enteredInfo.password;
-      this.vsphereService.uploadConfig.filepath = enteredInfo.filepath;
-      if (
-        !this.vsphereService.uploadConfig.filepath.endsWith('\\') &&
-        !this.vsphereService.uploadConfig.filepath.endsWith('/')
-      ) {
-        if (this.vsphereService.uploadConfig.filepath.includes('\\')) {
-          this.vsphereService.uploadConfig.filepath += '\\';
-        } else if (this.vsphereService.uploadConfig.filepath.includes('/')) {
-          this.vsphereService.uploadConfig.filepath += '/';
-        } else {
-          this.enableFileUpload('The file path must be an absolute path.');
-          return;
+    this.credentialPrompts.next(title);
+  }
+
+  /** Asks for VM credentials and a guest path, then has the API check them. */
+  private promptForCredentials(title: string): Observable<unknown> {
+    return this.dialogService.getFileUploadInfo(title).pipe(
+      switchMap((enteredInfo) => {
+        if (!enteredInfo?.username) {
+          this.restoreVerifiedCredentials();
+          return EMPTY;
         }
-      }
-      this.vsphereService.verifyCredentials(this.vmId()).subscribe(
-        () => {
-          this.uploadEnabled = true;
-          this.showMessage('Credentials Verified', '');
-        },
-        (error: HttpErrorResponse) => {
-          // error.error.title contains the relevant message
-          this.uploadEnabled = false;
-          if (error.error.title.includes('credentials')) {
-            this.enableFileUpload('Bad Credentials.  Please try again.');
-          } else if (error.error.title.includes('parameter')) {
-            this.enableFileUpload('The entered path was not valid.');
-          } else {
-            this.enableFileUpload('Unhandled error. Please try again.');
-          }
-        },
+        const filepath = withTrailingSeparator(enteredInfo.filepath ?? '');
+        if (filepath === null) {
+          this.enableFileUpload('The file path must be an absolute path.');
+          return EMPTY;
+        }
+        Object.assign(this.vsphereService.uploadConfig, {
+          username: enteredInfo.username,
+          password: enteredInfo.password,
+          filepath,
+        });
+        return this.vsphereService.verifyCredentials(this.vmId()).pipe(
+          tap(() => {
+            this.uploadEnabled = true;
+            this.verifiedUploadConfig = { ...this.vsphereService.uploadConfig };
+            this.showMessage('Credentials Verified', '');
+          }),
+          catchError((error: HttpErrorResponse) => {
+            // A ProblemDetails title carries the reason; other bodies have none.
+            const reason = problemTitle(error) ?? '';
+            this.uploadEnabled = false;
+            if (reason.includes('credentials')) {
+              this.enableFileUpload('Bad Credentials.  Please try again.');
+            } else if (reason.includes('parameter')) {
+              this.enableFileUpload('The entered path was not valid.');
+            } else {
+              this.enableFileUpload('Unhandled error. Please try again.');
+            }
+            return EMPTY;
+          }),
+        );
+      }),
+    );
+  }
+
+  private restoreVerifiedCredentials() {
+    if (this.verifiedUploadConfig) {
+      Object.assign(
+        this.vsphereService.uploadConfig,
+        this.verifiedUploadConfig,
       );
-    });
+      this.uploadEnabled = true;
+    } else {
+      this.uploadEnabled = false;
+    }
   }
 
   uploadFileToVm(fileSelector) {
@@ -508,7 +560,7 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
         error: (error: HttpErrorResponse) => {
           this.showMessage(
             'Error Uploading File',
-            'Error: ' + error.error.title,
+            'Error: ' + (problemTitle(error) ?? error.message),
           );
           console.log(error);
         },
@@ -626,15 +678,25 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   async paste(text: string, timeoutStr: string = '50') {
     const timeout = parseInt(timeoutStr);
-    for (const line of text.split('\n')) {
-      this.vsphereService.wmks.sendInputString(line);
-      this.vsphereService.wmks.sendInputString('\n');
+    // WMKS types a '\r' as a key of its own, so CRLF would send two Enters.
+    for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+      // Re-read each line: the console can disconnect mid-paste.
+      const wmks = this.vsphereService.wmks;
+      if (!wmks) {
+        return;
+      }
+      wmks.sendInputString(line);
+      wmks.sendInputString('\n');
       await new Promise((r) => setTimeout(r, timeout));
     }
   }
 
   // `showTextIfBlocked` is the toolbar Copy's fallback; the Clipboard menu passes false.
   copyVmClipboard(showTextIfBlocked = true) {
+    if (!this.vsphereService.wmks) {
+      this.copyTryCount = 0;
+      return;
+    }
     if (this.copyTryCount === 0) {
       this.copyShowsTextIfBlocked = showTextIfBlocked;
     }
@@ -672,25 +734,15 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
   formatConnectedUser(users: string[] = null): string {
     const MAX_USERS = 2;
-    let output = '';
-    let count = 0;
-    if (users && users.length > 0) {
-      for (const u of users) {
-        if (count >= MAX_USERS) {
-          output +=
-            ' and ' + (users.length - MAX_USERS).toString() + 'others...';
-          break;
-        }
-        output += u + ', ';
-        count++;
-      }
-
-      output = output.slice(0, -2); // trim last comma
+    if (!users || users.length === 0) {
+      return '';
     }
-    if (count > 0) {
-      output = 'Connected: ' + output;
+    let output = users.slice(0, MAX_USERS).join(', ');
+    const others = users.length - MAX_USERS;
+    if (others > 0) {
+      output += ` and ${others} ${others === 1 ? 'other' : 'others'}`;
     }
-    return output;
+    return 'Connected: ' + output;
   }
 
   formatConnectedUserToolTip(users: string[] = null): string {

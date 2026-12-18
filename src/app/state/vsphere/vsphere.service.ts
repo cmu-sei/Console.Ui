@@ -3,9 +3,9 @@
  * Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
  */
 
-import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { BehaviorSubject, interval, Observable } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject, signal } from '@angular/core';
+import { BehaviorSubject, interval, Observable, Subscription } from 'rxjs';
 import { filter, map, startWith, take, takeWhile, tap } from 'rxjs/operators';
 import {
   BASE_PATH,
@@ -19,6 +19,7 @@ import {
   VsphereVirtualMachine,
 } from '../../generated/vm-api';
 import { IsoResult } from '../../models/vm/iso-result';
+import { UploadConfig, WmksConsoleClient } from '../../models/vm/wmks-client';
 import {
   VirtualMachineToolsStatus,
   VmResolution,
@@ -26,7 +27,6 @@ import {
 import { VmStore } from './vsphere.store';
 import { ComnSettingsService } from '@cmusei/crucible-common';
 import { VmService } from '../vm/vm.service';
-import { UserPermissionsService } from '../../services/user-permissions/user-permissions.service';
 import { patchWmksLockKeys } from '../../shims/vmware-wmks.shim';
 
 declare var WMKS: any; // needed to check values
@@ -38,16 +38,25 @@ export class VsphereService {
   private vmStore = inject(VmStore);
   settingsService = inject(ComnSettingsService);
   private vmService = inject(VmService);
-  private userPermissionsService = inject(UserPermissionsService);
 
-  public wmks;
-  public model = {} as VsphereVirtualMachine;
+  public wmks: WmksConsoleClient | null = null;
+  // A signal, so computed state over the model follows connect(), Mount ISO and
+  // Network Cards replacing it.
+  private readonly modelState = signal<VsphereVirtualMachine>({});
+  get model(): VsphereVirtualMachine {
+    return this.modelState();
+  }
+  set model(model: VsphereVirtualMachine) {
+    this.modelState.set(model);
+  }
   public showLoading = true;
   public showPower = false;
   public showPoweringOff = false;
   public showError = false;
   public showLock = false;
-  public uploadConfig: any = {
+  /** HTTP status of the last failed connect() Vm request; null once one succeeds. */
+  public connectErrorStatus: number | null = null;
+  public uploadConfig: UploadConfig = {
     username: '',
     password: '',
     filepath: '',
@@ -76,22 +85,15 @@ export class VsphereService {
   );
 
   private apiUrl: string;
-  private readOnlyObserver: MutationObserver;
-  private pointerEvents;
-  private tabIndex;
+  // The connect() Vm request still waiting on the API, if any.
+  private connectSubscription: Subscription | null = null;
+  // Polls VMware Tools status while the console is connected.
+  private toolsPollSubscription: Subscription | null = null;
 
   constructor() {
     const basePath = inject(BASE_PATH);
 
     this.apiUrl = basePath;
-
-    this.userPermissionsService.readOnly$
-      .pipe(
-        tap((readOnly) => {
-          this.setReadOnly(readOnly);
-        }),
-      )
-      .subscribe();
   }
 
   add(vm: VsphereVirtualMachine) {
@@ -182,14 +184,22 @@ export class VsphereService {
     return this.vsphereService.changeVsphereVirtualMachineNetwork(id, data);
   }
 
-  public async connect(id: string, readOnly: boolean) {
+  public async connect(id: string) {
+    if (this.connectSubscription && !this.connectSubscription.closed) {
+      // The console page retries every 5 seconds; a slow API must not get a
+      // second request, which would create a second WMKS client.
+      console.log('A connection attempt is already in progress');
+      return;
+    }
     console.log('Attempting to connect to vm');
 
-    this.getVm(id)
+    this.connectSubscription = this.getVm(id)
       .pipe(take(1))
       .subscribe(
         (model) => {
           this.model = model;
+          this.connectErrorStatus = null;
+          this.showLock = false;
 
           // console.log('got vm model');
           if (model.state === 'error') {
@@ -223,7 +233,6 @@ export class VsphereService {
 
           if (this.model.ticket) {
             this.CreateWmks();
-            this.setReadOnly(readOnly);
             const state = this.wmks.getConnectionState();
             if (state === WMKS.CONST.ConnectionState.DISCONNECTED) {
               // console.log('connecting to ' + this.model.ticket);
@@ -238,42 +247,19 @@ export class VsphereService {
           this.model.name = 'Virtual Machine';
           this.model.id = id; // make sure that we dont lose the id
           this.model.state = error.message;
+          this.connectErrorStatus =
+            error instanceof HttpErrorResponse ? error.status : null;
+          this.showLock =
+            this.connectErrorStatus === 401 || this.connectErrorStatus === 403;
+          // The template shows the first flag that is set; an earlier
+          // attempt's power or error icon would hide this failure.
+          this.showPower = false;
+          this.showPoweringOff = false;
+          // Status 0 and 401/403 have their own message or icon; any other
+          // failure (404, 500, ...) gets the error icon.
+          this.showError = this.connectErrorStatus !== 0 && !this.showLock;
         },
       );
-  }
-
-  public setReadOnly(value: boolean) {
-    const elem = document.getElementById('mainCanvas');
-
-    if (elem && value) {
-      this.pointerEvents = elem.style.pointerEvents;
-      this.tabIndex = elem.tabIndex;
-
-      elem.style.pointerEvents = 'none';
-      elem.tabIndex = -1;
-
-      this.readOnlyObserver = new MutationObserver((mutations) => {
-        mutations.forEach((m) => {
-          if (
-            m.attributeName === 'style' &&
-            elem.style.pointerEvents !== 'none'
-          ) {
-            elem.style.pointerEvents = 'none';
-          } else if (m.attributeName === 'tabindex' && elem.tabIndex !== -1) {
-            elem.tabIndex = -1;
-          }
-        });
-      });
-
-      this.readOnlyObserver.observe(elem, {
-        attributes: true,
-        attributeFilter: ['style', 'tabindex'],
-      });
-    } else if (this.readOnlyObserver) {
-      this.readOnlyObserver.disconnect();
-      elem.style.pointerEvents = this.pointerEvents;
-      elem.tabIndex = this.tabIndex;
-    }
   }
 
   public CreateWmks() {
@@ -317,7 +303,8 @@ export class VsphereService {
               break;
           }
 
-          interval(10000)
+          this.toolsPollSubscription?.unsubscribe();
+          this.toolsPollSubscription = interval(10000)
             .pipe(
               startWith(0),
               takeWhile(
@@ -433,10 +420,6 @@ export class VsphereService {
     return this.vsphereService.revertToVsphereVirtualMachineSnapshot(id, data);
   }
 
-  public getUploadConfig(): Observable<any> {
-    return this.uploadConfig.asObservable();
-  }
-
   public getIsos(id: string): Observable<IsoResult[]> {
     return this.vsphereService.getVsphereVirtualMachineIsos(id) as Observable<
       IsoResult[]
@@ -457,6 +440,16 @@ export class VsphereService {
   }
 
   public disconnect() {
+    // A reply for the console being torn down must not create a client.
+    this.connectSubscription?.unsubscribe();
+    this.connectSubscription = null;
+    this.toolsPollSubscription?.unsubscribe();
+    this.toolsPollSubscription = null;
+    // Per-attempt state: the next Vm shouldn't inherit this one's failure.
+    this.connectErrorStatus = null;
+    this.showLock = false;
+    this.showError = false;
+
     if (this.wmks != null) {
       this.wmks.unregister();
       this.wmks.disconnect();

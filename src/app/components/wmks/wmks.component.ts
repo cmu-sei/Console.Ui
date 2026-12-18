@@ -9,8 +9,11 @@ import {
   Input,
   OnDestroy,
   OnInit,
-  ViewChild,
+  effect,
   inject,
+  input,
+  signal,
+  viewChild,
 } from '@angular/core';
 import { interval, Subscription } from 'rxjs';
 import { repeat, startWith, takeUntil, takeWhile } from 'rxjs/operators';
@@ -18,6 +21,7 @@ import { VmResolution } from '../../models/vm/vm-model';
 import { VsphereService } from '../../state/vsphere/vsphere.service';
 import { MatIcon } from '@angular/material/icon';
 import { AsyncPipe } from '@angular/common';
+import { ConsoleInputLock } from './console-input-lock';
 
 declare var WMKS: any; // needed to check values
 
@@ -31,7 +35,7 @@ declare var WMKS: any; // needed to check values
 export class WmksComponent implements OnInit, OnDestroy {
   vmService = inject(VsphereService);
 
-  @Input() readOnly: boolean;
+  readonly readOnly = input<boolean>();
 
   @Input() set vmId(value: string) {
     this.setVmId(value);
@@ -44,10 +48,25 @@ export class WmksComponent implements OnInit, OnDestroy {
   _vmId: string;
   connectTimerSubscription: Subscription;
 
-  @ViewChild('wmksContainer') wmksContainer: ElementRef;
+  private readonly wmksContainer =
+    viewChild<ElementRef<HTMLElement>>('wmksContainer');
 
-  public progressMessage = 'Connecting ...';
+  readonly progressMessage = signal('Connecting ...');
+  private connectingTicks = 0;
   public showWmks = true;
+
+  constructor() {
+    // Until the read-only state is known, treat the console as read-only.
+    effect((onCleanup) => {
+      const container = this.wmksContainer()?.nativeElement;
+      if (!container) {
+        return;
+      }
+      const lock = new ConsoleInputLock(container);
+      lock.setReadOnly(this.readOnly() !== false);
+      onCleanup(() => lock.destroy());
+    });
+  }
 
   ngOnInit(): void {
     // This interval will fire every 5 seconds
@@ -58,7 +77,7 @@ export class WmksComponent implements OnInit, OnDestroy {
     );
 
     this.connectTimerSubscription = connectTimer$.subscribe(() => {
-      if (this.readOnly != null) {
+      if (this.readOnly() != null) {
         this.checkConnected();
       }
     });
@@ -82,23 +101,29 @@ export class WmksComponent implements OnInit, OnDestroy {
   }
 
   private checkConnected() {
-    this.progressMessage = this.progressMessage + '...';
     if (!this.vmService.wmks) {
-      if (this.vmService.model.state === '0') {
-        this.progressMessage = 'The VM Console API is currently not reachable.';
-      } else if (this.progressMessage.startsWith('The VM API')) {
-        this.progressMessage = 'Connecting ...';
+      // The message reflects the previous attempt; connect() is asynchronous.
+      if (this.vmService.connectErrorStatus === 0) {
+        this.progressMessage.set(
+          'The VM Console API is currently not reachable.',
+        );
+      } else {
+        this.connectingTicks = (this.connectingTicks % 3) + 1;
+        this.progressMessage.set(
+          'Connecting ' + '...'.repeat(this.connectingTicks),
+        );
       }
-      this.vmService.connect(this.vmId, this.readOnly);
+      this.vmService.connect(this.vmId);
       console.log('The vm state is ' + this.vmService.model.state);
     } else {
       console.log('Connected');
-      this.progressMessage = 'Connecting ...';
+      this.connectingTicks = 0;
+      this.progressMessage.set('Connecting ...');
       let state = this.vmService.wmks.getConnectionState();
       console.log('state=' + state);
 
       if (state === WMKS.CONST.ConnectionState.DISCONNECTED) {
-        this.vmService.connect(this.vmId, this.readOnly);
+        this.vmService.connect(this.vmId);
         state = this.vmService.wmks.getConnectionState();
       }
 
@@ -110,11 +135,12 @@ export class WmksComponent implements OnInit, OnDestroy {
 
   @HostListener('window:resize')
   onResize() {
-    if (this.wmksContainer != null) {
-      const vmContainerRes = {
-        width: this.wmksContainer.nativeElement.offsetWidth,
-        height: this.wmksContainer.nativeElement.offsetHeight,
-      } as VmResolution;
+    const container = this.wmksContainer()?.nativeElement;
+    if (container) {
+      const vmContainerRes: VmResolution = {
+        width: container.offsetWidth,
+        height: container.offsetHeight,
+      };
 
       this.vmService.vmResolution.next(vmContainerRes);
 
