@@ -1277,6 +1277,29 @@ describe('OptionsBarComponent', () => {
     });
 
     /**
+     * Verifies: a verification that finishes after Enter VM Credentials was refused for VMware Tools does not enable transfers with the cleared credentials.
+     * Interacts with: Files > Enter VM Credentials twice; VsphereService.verifyCredentials held pending; VsphereService.model.vmToolsStatus; the Send File To VM item.
+     * Data: CREDENTIALS submitted, verification pending, Tools status lost, item clicked again, then verification succeeds.
+     */
+    it('ignores a verification that finishes after VMware Tools stopped', async () => {
+      const ctx = await renderOptionsBar({ grants: fileGrants });
+      const pending = new Subject<undefined>();
+      ctx.vsphere.verifyCredentials = vi.fn(() => pending);
+      await enterCredentials(ctx);
+      ctx.vsphere.model.vmToolsStatus = undefined;
+
+      await clickMenu(ctx.fixture, 'Files', 'Enter VM Credentials');
+      expect(pending.observed).toBe(false);
+
+      pending.next(undefined);
+      pending.complete();
+
+      expect(ctx.vsphere.uploadConfig.username).toBe('');
+      const send = await findMenuItem(ctx.fixture, 'Files', 'Send File To VM');
+      expect(await send.isDisabled()).toBe(true);
+    });
+
+    /**
      * Verifies: cancelling the re-prompt after rejected credentials goes back to the credentials verified earlier, rather than leaving the rejected ones in place.
      * Interacts with: Files > Enter VM Credentials; VsphereService.verifyCredentials (succeeds, then rejects); DialogService.getFileUploadInfo (re-prompt cancelled); VsphereService.uploadConfig.
      * Data: CREDENTIALS verified; then user 'wrong' rejected with 'Invalid credentials'.

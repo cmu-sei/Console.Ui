@@ -195,8 +195,8 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
   // The last credentials the API accepted; restored when the dialog is cancelled.
   private verifiedUploadConfig: UploadConfig | null = null;
   // Each prompt replaces the last, so a verification still in flight from an
-  // earlier dialog can't overwrite a newer answer.
-  private readonly credentialPrompts = new Subject<string>();
+  // earlier dialog can't overwrite a newer answer. Null cancels without asking.
+  private readonly credentialPrompts = new Subject<string | null>();
   private destroy$ = new Subject();
 
   canDownloadVmFiles$ = this.userPermissionsService.can(
@@ -261,7 +261,9 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
 
     this.credentialPrompts
       .pipe(
-        switchMap((title) => this.promptForCredentials(title)),
+        switchMap((title) =>
+          title === null ? EMPTY : this.promptForCredentials(title),
+        ),
         takeUntil(this.destroy$),
       )
       .subscribe();
@@ -468,6 +470,9 @@ export class OptionsBarComponent implements OnInit, OnDestroy {
     ) {
       this.showMessage('Alert!', 'Action requires VMware Tools to be running!');
       this.uploadEnabled = false;
+      // The credentials were just cleared; a check still in flight must not
+      // verify them.
+      this.credentialPrompts.next(null);
       return;
     }
     this.credentialPrompts.next(title);
